@@ -105,6 +105,7 @@ export default function ActiveWorkout({
   const moveHighlightTimer = useRef<number | null>(null);
   const startRequested = useRef(false);
   const startedAt = session?.startedAt;
+  const completedAt = editingHistory ? session?.completedAt : undefined;
 
   useEffect(() => {
     if (!session && !startRequested.current) {
@@ -114,10 +115,10 @@ export default function ActiveWorkout({
   }, [session, onStart]);
 
   useEffect(() => {
-    if (!startedAt) return;
+    if (!startedAt || completedAt) return;
     const timer = window.setInterval(() => setCurrentTime(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [startedAt]);
+  }, [startedAt, completedAt]);
 
   useEffect(() => () => {
     if (moveHighlightTimer.current) window.clearTimeout(moveHighlightTimer.current);
@@ -136,7 +137,7 @@ export default function ActiveWorkout({
     return <LoadingScreen message="Готовим тренировку…" />;
   }
 
-  const elapsed = formatElapsedTime(session.startedAt, editingHistory && session.completedAt ? new Date(session.completedAt).getTime() : currentTime);
+  const elapsed = formatElapsedTime(session.startedAt, completedAt ? new Date(completedAt).getTime() : currentTime);
 
   const updateWorkout = (exercises: WorkoutExercise[]) => {
     if (!exercises.length) return;
@@ -250,10 +251,10 @@ export default function ActiveWorkout({
         onAdd={() => setPickerAfterId(workout.exercises.at(-1)?.id ?? 'start')}
       />
       <Section className="active-workout-overview">
-        {editingHistory ? <TextField id="correction-workout-name" label="Название тренировки" value={workout.name} onChange={(event) => onWorkoutUpdate(session.id, { ...workout, name: event.target.value })} /> : <PageTitle>{workout.name}</PageTitle>}
         <Inline className="active-workout-context">{[student?.name, formatCalendarDay(scheduledFor), format === 'online' ? 'Онлайн' : scheduledTime].filter(Boolean).join(' · ')}</Inline>
+        {editingHistory ? <TextField id="correction-workout-name" label="Название тренировки" value={workout.name} onChange={(event) => onWorkoutUpdate(session.id, { ...workout, name: event.target.value })} /> : <PageTitle>{workout.name}</PageTitle>}
         <Box className="active-workout-metadata">
-          <Time dateTime={'PT' + elapsed.elapsedSeconds + 'S'} aria-label={'Прошло ' + elapsed.label}>{elapsed.label}</Time>
+          <Time dateTime={'PT' + elapsed.elapsedSeconds + 'S'} aria-label={'Прошло ' + elapsed.label}><Icon name="history" />{elapsed.label}</Time>
           <Badge className={`save-state ${saveState}`} role="status">{saveState === 'error' ? 'Не сохранено' : saveState === 'saving' ? 'Сохраняем…' : 'Сохранено'}</Badge>
         </Box>
       </Section>

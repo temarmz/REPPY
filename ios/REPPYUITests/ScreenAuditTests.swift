@@ -72,6 +72,10 @@ final class ScreenAuditTests: XCTestCase {
         }
     }
 
+    @MainActor func testWorkoutEditorFinalActionAboveTabs() {
+        captureRoute("editor", role: "trainer", theme: "light")
+    }
+
     @MainActor func testHighPriorityLargeTextLayout() {
         for role in ["trainer", "student"] {
             let app = XCUIApplication()
@@ -361,7 +365,18 @@ final class ScreenAuditTests: XCTestCase {
         }
         let name = role + "-" + theme + "-" + route
         capture(app, name + "-top")
-        if !["reorder", "telegram", "empty-home", "feedback", "new-editor"].contains(route) {
+        if route == "editor" || route == "active" {
+            let action = app.buttons[route == "editor" ? "Сохранить изменения" : "Завершить тренировку"]
+            let scroll = app.scrollViews.firstMatch
+            let tabBar = app.tabBars.firstMatch
+            for _ in 0..<12 {
+                if action.isHittable && action.frame.maxY <= tabBar.frame.minY { break }
+                scroll.swipeUp()
+            }
+            XCTAssertTrue(action.isHittable)
+            XCTAssertLessThanOrEqual(action.frame.maxY, tabBar.frame.minY)
+            capture(app, name + "-bottom")
+        } else if !["reorder", "telegram", "empty-home", "feedback", "new-editor"].contains(route) {
             let scroll = app.scrollViews.firstMatch
             if scroll.exists { scroll.swipeUp(); scroll.swipeUp(); capture(app, name + "-bottom") }
             else if app.collectionViews.firstMatch.exists { app.collectionViews.firstMatch.swipeUp(); capture(app, name + "-bottom") }

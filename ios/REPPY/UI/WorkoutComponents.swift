@@ -77,7 +77,10 @@ struct ReppyWorkoutToolbar: ToolbarContent {
                 .modifier(ReppySecondaryToolbarStyle())
                 .disabled(disabled || reorder == nil)
                 .accessibilityLabel("Изменить порядок упражнений")
-            Button(action: add) { Image(systemName: "plus") }
+            Button(action: add) {
+                Image(systemName: "plus")
+                    .foregroundStyle(disabled ? ReppyTheme.muted : ReppyTheme.limeStrong)
+            }
                 .modifier(ReppySecondaryToolbarStyle())
                 .disabled(disabled)
                 .accessibilityLabel("Добавить упражнение")
@@ -271,14 +274,40 @@ struct ReppyExerciseFooter: View {
         }
     }
 }
+enum ReppyWorkoutSaveStatus: String {
+    case saved = "Сохранено"
+    case pending = "Есть несохранённые изменения"
+    case saving = "Сохраняем…"
+    case restored = "Восстановлен несохранённый прогресс"
+    case outdatedDraft = "Нужна проверка изменений на другом устройстве"
+    case conflict = "Конфликт изменений"
+    case failed = "Не сохранено · повтори сохранение"
+
+    var color: Color {
+        switch self {
+        case .saved: return ReppyTheme.limeStrong
+        case .pending, .restored: return ReppyTheme.secondary
+        case .saving: return ReppyTheme.warning
+        case .outdatedDraft, .conflict, .failed: return ReppyTheme.error
+        }
+    }
+}
+
 struct ReppyWorkoutSaveState: View {
-    var status: String
-    var saving: Bool
+    var status: ReppyWorkoutSaveStatus
+
     var body: some View {
         HStack(spacing: ReppyMetrics.space8) {
-            if saving { ProgressView().controlSize(.small) }
-            Text(status).reppyTypography(.caption).foregroundStyle(ReppyTheme.secondary).lineLimit(2)
-        }.accessibilityElement(children: .combine).accessibilityLabel("Сохранение тренировки").accessibilityValue(status).accessibilityIdentifier("workout-save-state")
+            if status == .saving { ProgressView().controlSize(.small) }
+            Text(status.rawValue)
+                .reppyTypography(.caption)
+                .foregroundStyle(status.color)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Сохранение тренировки")
+        .accessibilityValue(status.rawValue)
+        .accessibilityIdentifier("workout-save-state")
     }
 }
 
@@ -400,17 +429,19 @@ enum ReppyElapsedTime {
     }
 }
 struct ReppyWorkoutOverview: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     var elapsed: String
-    var status: String? = nil
-    var saving = false
+    var status: ReppyWorkoutSaveStatus
 
     var body: some View {
         ReppyRow {
             Label(elapsed, systemImage: "timer")
                 .reppyTypography(.heading)
                 .monospacedDigit()
+                .fixedSize()
                 .accessibilityLabel("Время тренировки: \(elapsed)")
-            if let status { ReppyWorkoutSaveState(status: status, saving: saving) }
+            ReppyWorkoutSaveState(status: status)
+                .frame(maxWidth: .infinity, alignment: typeSize.isAccessibilitySize ? .leading : .trailing)
         }
     }
 }

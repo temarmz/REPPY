@@ -16,7 +16,7 @@ export function WorkoutToolbar({ onBack, backLabel = 'Назад', onReorder, on
   return <Header className="workout-toolbar">
     {onBack && <IconButton className="workout-toolbar-button" icon="chevron-left" label={backLabel} onClick={onBack} />}
     <Box className="workout-toolbar-actions">
-      <IconButton className="workout-toolbar-button" icon="grip" label="Порядок упражнений" title="Порядок упражнений" aria-haspopup="dialog" disabled={disabled || !onReorder} onClick={onReorder} />
+      <IconButton className="workout-toolbar-button workout-toolbar-reorder" icon="change" label="Порядок упражнений" title="Порядок упражнений" aria-haspopup="dialog" disabled={disabled || !onReorder} onClick={onReorder} />
       <IconButton className="workout-toolbar-button workout-toolbar-add" icon="plus" label="Добавить упражнение" title="Добавить упражнение" aria-haspopup="dialog" disabled={disabled} onClick={onAdd} />
     </Box>
   </Header>;

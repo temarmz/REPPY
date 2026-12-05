@@ -38,7 +38,7 @@ struct DesignKitScreen: View {
             ReppyPaymentMethodPicker(selection: .constant("cash"))
             ReppyConnectedList(items: Array(store.data.subscriptions.prefix(3))) { ReppySubscriptionEntry(entry: $0, balanceAfter: 11, card: false) }
             ReppyInvitationReady(name: "Демо ученик", link: "https://demo.reppy.invalid/invite/example", expiresAt: nil, demo: true) {}
-            ReppyWorkoutOverview(elapsed: "1:02:03", status: "Сохранено")
+            ReppyWorkoutOverview(elapsed: "1:02:03", status: .saved)
             ReppySetSummaryRow(number: 1, value: "10 повторов · 80 кг", completed: true)
             ReppySetSummaryRow(number: 2, value: "45 сек.", completed: false)
             ReppyFeedbackSummary(mood: .great, comment: "Длинный отзыв ученика о прошедшей тренировке.")
@@ -68,8 +68,8 @@ struct DesignKitScreen: View {
             if let relationship = store.data.relationships.first, let group = store.progressGroups(relationshipIDs: [relationship.id]).first {
                 ReppyCard { ReppyProgressChart(points: group.points, metric: "max", unit: group.exercise.loadMode == .external && group.exercise.measureType == .reps ? "кг" : group.exercise.measureType == .duration ? "сек." : MeasureType.reps.label) }
             }
-            ReppyWorkoutSaveState(status: "Все изменения сохранены", saving: false)
-            ReppyWorkoutSaveState(status: "Сохраняем…", saving: true)
+            ReppyWorkoutSaveState(status: .saved)
+            ReppyWorkoutSaveState(status: .saving)
             ReppyButton(title: "Панель тренировки", icon: "plus") {
                 toolbarExercises = store.data.assignments.first?.workout_snapshot.exercises ?? []
                 workoutToolbar = true
