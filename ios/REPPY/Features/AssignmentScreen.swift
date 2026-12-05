@@ -4,8 +4,8 @@ struct AssignmentScreen: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     var assignmentID: String
-    @State private var activeID: String?
-    @State private var showActive = false
+    private struct ActiveSession: Identifiable, Hashable { let id: String }
+    @State private var activeSession: ActiveSession?
     @State private var finishedSessionID: String?
     @State private var reschedule = false
     @State private var date = Date()
@@ -23,7 +23,33 @@ struct AssignmentScreen: View {
             SessionResultScreen(sessionID: session.id, showsSuccessArt: session.id == finishedSessionID)
         } else { assignmentContent }
     }
-    private var assignmentContent: some View {
+    @ViewBuilder private var assignmentContent: some View {
+        if #available(iOS 26, *) {
+            assignmentPage.navigationDestination(item: $activeSession) { activeWorkout($0.id) }
+        } else {
+            // iOS 18 can stall when a workout is pushed from an already presented assignment.
+            assignmentPage.fullScreenCover(item: $activeSession) { session in
+                NavigationStack {
+                    activeWorkout(session.id).toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button { activeSession = nil } label: { Image(systemName: "chevron.left") }
+                                .accessibilityLabel("Назад")
+                                .modifier(ReppySecondaryToolbarStyle())
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func activeWorkout(_ sessionID: String) -> some View {
+        ActiveWorkoutScreen(sessionID: sessionID, onCompleted: {
+            finishedSessionID = sessionID
+            activeSession = nil
+        })
+    }
+
+    private var assignmentPage: some View {
         ReppyPage(back: true, title: "Тренировка") {
             if let assignment = store.data.assignments.first(where: { $0.id == assignmentID }) {
                 let session = store.data.session(for: assignment.id)
@@ -48,7 +74,13 @@ struct AssignmentScreen: View {
                     }
                     if assignment.canStart(as: store.profile?.role ?? .student, sessions: store.data.sessions) {
                         ReppyButton(title: session == nil ? "Начать тренировку" : "Продолжить тренировку", icon: "play", kind: .primary, disabled: store.busy) {
-                            Task { if await store.run({ activeID = try await store.startSession(assignment) }) { showActive = true } }
+                            Task {
+                                var startedSessionID: String?
+                                if await store.run({ startedSessionID = try await store.startSession(assignment) }),
+                                   let startedSessionID {
+                                    activeSession = ActiveSession(id: startedSessionID)
+                                }
+                            }
                         }
                     } else {
                         ReppyCaption(text: assignment.scheduled_for < ReppyDate.day()
@@ -76,13 +108,6 @@ struct AssignmentScreen: View {
                     ReppyButton(title: "Удалить тренировку", kind: .danger, disabled: store.busy) { confirmDelete = true }
                 }
             } else { ReppyEmpty(title: "Тренировка не найдена", message: "Возможно, она была удалена на другом устройстве.") }
-        }.navigationDestination(isPresented: $showActive) {
-            if let activeID {
-                ActiveWorkoutScreen(sessionID: activeID, onCompleted: {
-                    finishedSessionID = activeID
-                    showActive = false
-                })
-            }
         }
             .sheet(isPresented: $reschedule) {
                 NavigationStack {

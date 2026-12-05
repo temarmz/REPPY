@@ -374,7 +374,7 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         weight.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "75,5")
         app.buttons["dismiss-keyboard"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Календарь"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars.buttons["Добавить упражнение"].waitForExistence(timeout: 5))
         XCTAssertEqual(weight.value as? String, "75,5")
         revealAndTap(app.buttons["Завершить тренировку"], in: app)
         let feedbackTextView = app.textViews["Комментарий"]
