@@ -239,7 +239,7 @@ test('светлая тема переключается из профиля, с
   await expect(page.locator('.subscription-entry-delta.negative').first()).toHaveCSS('color', 'rgb(168, 68, 43)');
 
   await page.goto('/#/trainer/workout/assignment-maria-legs');
-  await expect(page.locator('.workout-toolbar')).toBeVisible();
+  await expect(page.locator('.active-workout-page > .workout-toolbar')).toBeVisible();
   await page.screenshot({ path: 'test-results/theme-light-active-workout.png', animations: 'disabled' });
 
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -1039,15 +1039,15 @@ test('тренер ведёт занятие, правит его в момен�
   await expect(page.locator('.save-state[role="status"]')).toHaveText('Сохранено');
   await expect(page.getByRole('button', { name: 'Редактировать тренировку' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Завершить тренировку' })).toHaveCSS('background-color', 'rgb(183, 232, 90)');
-  await expect(page.locator('.workout-toolbar')).toHaveCSS('position', 'sticky');
-  const safeAreaCover = await page.locator('.workout-toolbar').evaluate((element) => {
+  await expect(page.locator('.active-workout-page > .workout-toolbar')).toHaveCSS('position', 'sticky');
+  const safeAreaCover = await page.locator('.active-workout-page > .workout-toolbar').evaluate((element) => {
     const style = getComputedStyle(element, '::before');
     return { background: style.backgroundColor, content: style.content };
   });
   expect(safeAreaCover.background).not.toBe('rgba(0, 0, 0, 0)');
   expect(safeAreaCover.content).not.toBe('none');
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-  await expect.poll(async () => Math.round((await page.locator('.workout-toolbar').boundingBox())?.y ?? -1)).toBe(0);
+  await expect.poll(async () => Math.round((await page.locator('.active-workout-page > .workout-toolbar').boundingBox())?.y ?? -1)).toBe(0);
   await page.evaluate(() => window.scrollTo(0, 0));
 
   const squatCard = page.locator('.active-exercise-card').filter({ hasText: 'Приседания' });
