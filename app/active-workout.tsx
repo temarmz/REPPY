@@ -209,6 +209,7 @@ export default function ActiveWorkout({
       if (index >= 0) {
         const previous = next[index];
         if (measurementLocked(previous.id)) nextExercise.measureType = previous.measureType;
+        if (editingHistory) nextExercise.id = previous.id;
         const sameMeasurement = nextExercise.measureType === previous.measureType;
         next[index] = withExerciseSetPlans(nextExercise, getExerciseSetPlans(previous).map(
           (set) => sameMeasurement ? set : { ...set, targetReps: 0 },
@@ -285,7 +286,7 @@ export default function ActiveWorkout({
 
       {orderOpen && <ExerciseOrderEditor exercises={workout.exercises} onChange={updateWorkout} onClose={() => setOrderOpen(false)} />}
       {pickerAfterId && <ExercisePicker persistenceKey={`picker:${pickerPersistenceKey}`} exercises={workout.exercises} customExercises={customExercises} onCreateCustom={onCreateCustomExercise} onUpdateCustom={onUpdateCustomExercise} onClose={() => setPickerAfterId(null)} onSelect={addExerciseAfter} onRemove={removePickedExercise} canRemove={canRemovePickedExercise} />}
-      {replacingId && <ExercisePicker singleChoice exercises={workout.exercises} customExercises={customExercises} onClose={() => setReplacingId(null)} onSelect={addExerciseAfter} onRemove={() => {}} canRemove={() => false} />}
+      {replacingId && <ExercisePicker singleChoice onCreateCustom={onCreateCustomExercise} onUpdateCustom={onUpdateCustomExercise} exercises={workout.exercises} customExercises={customExercises} onClose={() => setReplacingId(null)} onSelect={addExerciseAfter} onRemove={() => {}} canRemove={() => false} />}
       {instructionExercise && <ExerciseInstructionModal
         exercise={instructionExercise}
         studentId={student?.id}

@@ -19,13 +19,14 @@ export default function ReadOnlyExerciseList({ workout, onProgress }: { workout:
               <Box><Heading>{exercise.name}</Heading><Small>{exerciseMetadata(exercise)}</Small></Box>
               <Button className="exercise-help" type="button" aria-haspopup="dialog" onClick={() => setInstructionExercise(exercise)} aria-label={'Как выполнять — ' + exercise.name}><Icon name="help" /></Button>
             </Header>
+            {exercise.coachNote && <Paragraph className="readonly-coach-note"><Icon name="edit" /> {exercise.coachNote}</Paragraph>}
             <Box className="readonly-set-list">
+              {!getExerciseSetPlans(exercise).length && <Paragraph>Подходы не заданы</Paragraph>}
               {getExerciseSetPlans(exercise).map((set, setIndex) => (
                 <Paragraph key={setIndex}><Inline>Подход {setIndex + 1}</Inline><Strong>{plannedSetLabel(exercise, set)}</Strong></Paragraph>
               ))}
             </Box>
-            {exercise.coachNote && <Paragraph className="readonly-coach-note"><Icon name="edit" /> {exercise.coachNote}</Paragraph>}
-            {progressAction && <ActionButton variant="secondary" className="exercise-progress-button" icon="history" onClick={progressAction}>Прогресс упражнения</ActionButton>}
+            {progressAction && <ActionButton variant="secondary" className="exercise-progress-button" icon="chart" onClick={progressAction}>Прогресс упражнения</ActionButton>}
           </Card>
         );
       })}

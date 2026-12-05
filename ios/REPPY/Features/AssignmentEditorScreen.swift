@@ -29,7 +29,7 @@ struct StudentAssignmentPickerScreen: View {
                 ForEach(matches) { assignment in
                     let workout = completed(assignment) ? store.data.session(for: assignment.id)?.workout_snapshot ?? assignment.workout_snapshot : assignment.workout_snapshot
                     let status = completed(assignment) ? "Завершена" : assignment.scheduled_for < ReppyDate.day() ? "Не завершена" : "Запланирована"
-                    ReppyWorkoutChoiceLink(title: workout.name, subtitle: "\(status) · \(assignment.scheduleLabel) · \(workout.exercises.count) упр.") {
+                    ReppyWorkoutChoiceLink(title: workout.name, subtitle: "\(status) · \(assignment.scheduleLabel) · \(workout.exercises.prefix(3).map(\.name).joined(separator: " · "))") {
                         AssignmentEditorScreen(relationshipID: relationshipID, initialDate: initialDate, repeatAssignment: assignment)
                     }
                 }
@@ -71,7 +71,7 @@ struct AssignmentEditorScreen: View {
         ReppyPage(back: true, title: "Тренировка") {
             ReppyCaption(text: original != nil ? "Изменить тренировку" : repeatAssignment != nil ? "Повторить тренировку" : "Создать тренировку")
             ReppyCard {
-                if let relationshipID, let relationship = store.data.relationships.first(where: { $0.id == relationshipID }), let student = store.data.students.first(where: { $0.id == relationship.student_id }) {
+                if let relationshipID = original?.relationship_id ?? relationshipID, let relationship = store.data.relationships.first(where: { $0.id == relationshipID }), let student = store.data.students.first(where: { $0.id == relationship.student_id }) {
                     ReppyStudentContext(name: student.name)
                 } else {
                 ReppyPicker(title: "Ученик", selection: $draft.relationshipID) {
@@ -127,6 +127,7 @@ struct AssignmentEditorScreen: View {
         if let relationshipID { draft.relationshipID = relationshipID }
         initialDraft = draft
         if let saved: AssignmentDraft = store.restoreDraft(key: draftKey) { draft = saved }
+        if let recipient = original?.relationship_id ?? relationshipID { draft.relationshipID = recipient }
         let parts = draft.time.split(separator: ":").compactMap { Int($0) }
         if parts.count == 2 { timeDate = Calendar.current.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: Date()) ?? Date() }
     }

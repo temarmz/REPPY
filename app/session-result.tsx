@@ -1,7 +1,9 @@
 import ModalFrame from './ui/modal-frame';
 import { Field } from './ui/patterns';
 import { Page, DefinitionList, Box, DefinitionTerm, DefinitionValue, Section, Inline, Small, Strong, Paragraph, Card, Header, Heading, SelectOption } from './ui/elements';
-import { useState } from 'react';
+import { DraftAccount, ClearDraftAfterSave } from './draft-account';
+import { clearUiDraft, loadUiDraft, saveUiDraft } from './ui-persistence';
+import { useContext, useEffect, useState } from 'react';
 import { findSessionWorkout, formatDay, type DemoState, type WorkoutSession } from './reppy-data';
 import Icon from './ui/icon';
 import { ActionButton, Select, Textarea } from './ui/controls';
@@ -41,6 +43,19 @@ export default function SessionResult({
   const [mood, setMood] = useState<WorkoutSession['mood'] | ''>(session.mood ?? '');
   const [comment, setComment] = useState(session.comment ?? '');
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const clearAfterSave = useContext(ClearDraftAfterSave);
+  const feedbackKey = `feedback:${useContext(DraftAccount)}:${data.role}:${session.id}`;
+  useEffect(() => {
+    if (!feedbackOpen) return;
+    if (mood === (session.mood ?? '') && comment === (session.comment ?? '')) clearUiDraft(feedbackKey);
+    else saveUiDraft(feedbackKey, { mood, comment });
+  }, [feedbackOpen, mood, comment, feedbackKey, session.mood, session.comment]);
+  const openFeedback = () => {
+    const saved = loadUiDraft(feedbackKey);
+    setMood(saved?.mood === '' ? '' : MOODS.find(item => item.value === saved?.mood)?.value ?? session.mood ?? '');
+    setComment(typeof saved?.comment === 'string' ? saved.comment : session.comment ?? '');
+    setFeedbackOpen(true);
+  };
   if (!workout) return <NotFound />;
   const sessionState = session.completedAt ? 'Завершённая тренировка' : 'Незавершённая тренировка';
   const progressKeys = new Set(collectExerciseProgress(data.sessions, session.studentId).map((group) => group.key));
@@ -56,18 +71,18 @@ export default function SessionResult({
       </DefinitionList>
       {session.autoCompleted && <Paragraph>Тренировка завершена автоматически.</Paragraph>}
       {trainerView && chargeStatus && <Section className={`session-subscription-status ${chargeStatus}`}><Icon name={chargeStatus === 'charged' ? 'check' : 'minus'} /><Inline><Small>АБОНЕМЕНТ</Small><Strong>{chargeStatus === 'charged' ? 'Одно занятие списано' : 'Занятие не списано'}</Strong></Inline></Section>}
+      {trainerView && session.completedAt && <Box className="section-actions"><ActionButton variant="secondary" icon="check" onClick={() => onChargeChange?.(!charged)}>{charged ? 'Сделать бесплатной' : 'Списать занятие'}</ActionButton></Box>}
       {(session.mood || session.comment) && <Section className="session-feedback"><Inline>КАК ПРОШЛА ТРЕНИРОВКА</Inline>{session.mood && <Strong><Icon name="sun" /> {moodLabel(session.mood)}</Strong>}{session.comment && <Paragraph>{session.comment}</Paragraph>}</Section>}
-      {onFeedback && <Box className="section-actions"><ActionButton variant="secondary" icon="edit" onClick={() => { setMood(session.mood ?? ''); setComment(session.comment ?? ''); setFeedbackOpen(true); }}>{session.mood || session.comment ? 'Изменить отзыв' : 'Как прошла тренировка?'}</ActionButton></Box>}
+      {onFeedback && <Box className="section-actions"><ActionButton variant="secondary" icon="edit" onClick={openFeedback}>{session.mood || session.comment ? 'Изменить отзыв' : 'Как прошла тренировка?'}</ActionButton></Box>}
       {feedbackOpen && <ModalFrame title="Как прошла тренировка?" onClose={() => setFeedbackOpen(false)}>
         <Field label="Самочувствие"><Select aria-label="Самочувствие" value={mood} onChange={(event) => setMood(event.target.value as typeof mood)}><SelectOption value="">Без оценки</SelectOption>{MOODS.map((item) => <SelectOption key={item.value} value={item.value}>{item.label}</SelectOption>)}</Select></Field>
         <Field label="Комментарий" characterCount={{ length: comment.length, limit: 280 }}><Textarea aria-label="Комментарий о тренировке" maxLength={280} value={comment} onChange={(event) => setComment(event.target.value)} /></Field>
-        <ActionButton onClick={() => { onFeedback?.(mood || undefined, comment); setFeedbackOpen(false); }}>Сохранить отзыв</ActionButton>
+        <ActionButton onClick={() => { clearAfterSave(feedbackKey); onFeedback?.(mood || undefined, comment); setFeedbackOpen(false); }}>Сохранить отзыв</ActionButton>
+        <ActionButton variant="secondary" onClick={() => { clearUiDraft(feedbackKey); setFeedbackOpen(false); }}>Удалить черновик</ActionButton>
       </ModalFrame>}
       {trainerView && <Box className="session-result-actions">
         <ActionButton variant="secondary" icon="edit" onClick={() => go(`/trainer/sessions/${session.id}/edit`)}>Исправить результат</ActionButton>
-        {session.completedAt && <ActionButton variant="secondary" icon="check" onClick={() => onChargeChange?.(!charged)}>{charged ? 'Сделать бесплатной' : 'Списать занятие'}</ActionButton>}
         <ActionButton variant="secondary" icon="copy" onClick={onRepeat}>Повторить на другую дату</ActionButton>
-        <ActionButton variant="danger" icon="trash" onClick={() => setDeleteOpen(true)}>Удалить тренировку</ActionButton>
       </Box>}
       <Section className="result-exercises">
         {workout.exercises.map((exercise, index) => {
@@ -75,12 +90,13 @@ export default function SessionResult({
           return (
             <Card key={exercise.id}>
               <Header><Inline>{String(index + 1).padStart(2, '0')}</Inline><Box><Heading>{exercise.name}</Heading><Small className="result-exercise-meta">{exerciseMetadata(exercise)}</Small>{exercise.coachNote && <Small className="result-coach-note"><Icon name="edit" /> {exercise.coachNote}</Small>}</Box></Header>
-              <Box>{results.map((result) => <Paragraph key={result.setNumber}><Inline>Подход {result.setNumber}</Inline><Strong>{actualSetLabel(exercise, result)}</Strong></Paragraph>)}</Box>
-              {progressKeys.has(progressKey(exercise)) && <ActionButton variant="secondary" className="exercise-progress-button" icon="history" onClick={() => go(progressHref(session.studentId, exercise, trainerView ? 'trainer' : 'student'))}>Прогресс упражнения</ActionButton>}
+              <Box>{!results.length && <Paragraph>Нет записанных подходов</Paragraph>}{results.map((result) => <Paragraph key={result.setNumber}><Inline>Подход {result.setNumber}</Inline><Strong>{actualSetLabel(exercise, result)}</Strong></Paragraph>)}</Box>
+              {progressKeys.has(progressKey(exercise)) && <ActionButton variant="secondary" className="exercise-progress-button" icon="chart" onClick={() => go(progressHref(session.studentId, exercise, trainerView ? 'trainer' : 'student'))}>Прогресс упражнения</ActionButton>}
             </Card>
           );
         })}
       </Section>
+      {trainerView && <Box className="section-actions"><ActionButton variant="danger" icon="trash" onClick={() => setDeleteOpen(true)}>Удалить тренировку</ActionButton></Box>}
       {deleteOpen && <ConfirmationModal
         title="Удалить завершённую тренировку?"
         text={charged ? 'Результат будет удалён, а одно занятие вернётся в абонемент ученика.' : 'Тренировка и её результат будут удалены без возможности восстановления.'}

@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   clearUiDraft,
+  draftAcknowledgement,
   clearWorkoutComposerDraft,
   loadAllDaysPreference,
   loadLastRoute,
@@ -105,4 +106,16 @@ test('exercise picker restores custom form and rejects corrupt editor state', ()
   assert.deepEqual(loadExercisePickerDraft('picker:account:workout'), draft);
   saveUiDraft('picker:account:workout', { ...draft, newName: {} });
   assert.equal(loadExercisePickerDraft('picker:account:workout'), null);
+}));
+
+test('подтверждение записи очищает только отправленную версию черновика', () => withWindow(() => {
+  const key = 'feedback:trainer:history';
+  saveUiDraft(key, { comment: 'Первая правка' });
+  const acknowledge = draftAcknowledgement(key);
+  assert.equal(loadUiDraft(key).comment, 'Первая правка');
+  saveUiDraft(key, { comment: 'Новая правка' });
+  acknowledge();
+  assert.equal(loadUiDraft(key).comment, 'Новая правка');
+  draftAcknowledgement(key)();
+  assert.equal(loadUiDraft(key), null);
 }));

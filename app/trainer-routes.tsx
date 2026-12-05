@@ -375,7 +375,7 @@ export default function TrainerRoutes({ path, data, draftIdentity, dispatch, cre
       ) : <NotFound />;
     } else if (sessionEditMatch) {
       const session = data.sessions.find((item) => item.id === sessionEditMatch[1] && item.completedAt);
-      content = session ? <SessionCorrection data={data} session={session} dispatch={dispatch} /> : <NotFound />;
+      content = session ? <SessionCorrection key={session.id} onCreateCustomExercise={createCustomExercise} onUpdateCustomExercise={updateCustomExercise} data={data} session={session} dispatch={dispatch} /> : <NotFound />;
     } else if (sessionMatch) {
       const session = data.sessions.find((item) => item.id === sessionMatch[1]);
       content = session ? <SessionResult

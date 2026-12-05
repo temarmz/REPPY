@@ -6,6 +6,44 @@ import XCTest
 #endif
 
 final class WorkoutExecutionTests: XCTestCase {
+    func testCorrectedSetFeedsProgressAndRepeatFromSameSession() throws {
+        var data = try TestFixtures.load()
+        let session = try XCTUnwrap(data.sessions.first { $0.completed_at != nil })
+        let assignment = try XCTUnwrap(data.assignments.first { $0.id == session.assignment_id })
+        let exercise = try XCTUnwrap(session.workout_snapshot.exercises.first)
+        let index = try XCTUnwrap(data.results.firstIndex {
+            $0.session_id == session.id && $0.exercise_instance_id == exercise.id && $0.set_number == 1
+        })
+        WorkoutExecution.setActualAmount(37, result: &data.results[index], editingHistory: true)
+        if exercise.loadMode == .external { data.results[index].actual_weight = 155 }
+        func point() -> ProgressPoint? {
+            ExerciseProgress.collect(data: data, relationshipID: assignment.relationship_id)
+                .first { $0.id == exercise.progressKey }?.points.first { $0.id == session.id }
+        }
+        XCTAssertEqual(point()?.bestSet?.actual_reps, 37)
+        let plan = WorkoutExecution.planFromActual(sessionID: session.id, workout: session.workout_snapshot, results: data.results)
+        XCTAssertEqual(plan.exercises.first?.plannedSets.first?.targetReps, 37)
+        WorkoutExecution.setActualAmount(0, result: &data.results[index], editingHistory: true)
+        XCTAssertFalse(point()?.results.contains { $0.exercise_instance_id == exercise.id && $0.set_number == 1 } ?? false)
+    }
+
+    func testHistoryCorrectionKeepsPositiveFactsAndAddedSets() throws {
+        let workout = try XCTUnwrap(TestFixtures.load().assignments.first).workout_snapshot
+        var results = WorkoutExecution.initialResults(sessionID: "history", workout: workout)
+        for amount in [12, 45, 0, 8] {
+            WorkoutExecution.setActualAmount(Double(amount), result: &results[0], editingHistory: true)
+            XCTAssertEqual(results[0].completed, amount > 0)
+        }
+        var edited = workout
+        edited.exercises[0].plannedSets.append(SetPlan(targetReps: 7, targetWeight: 12))
+        let snapshot = WorkoutExecution.reconcile(sessionID: "history", previous: workout, proposed: edited, results: results, editingHistory: true)
+        XCTAssertTrue(snapshot.results[workout.exercises[0].plannedSets.count].completed)
+        let repeatPlan = WorkoutExecution.planFromActual(sessionID: "history", workout: edited, results: snapshot.results)
+        XCTAssertEqual(repeatPlan.exercises[0].plannedSets.first?.targetReps, 8)
+        WorkoutExecution.setActualAmount(9, result: &results[0], editingHistory: false)
+        XCTAssertFalse(results[0].completed)
+    }
+
     func testUnfilledWebPlanCanSaveProgressButCannotCompleteAnEmptySet() throws {
         var workout = try XCTUnwrap(TestFixtures.load().assignments.first).workout_snapshot
         workout.exercises[0].plannedSets.append(SetPlan(targetReps: 0))

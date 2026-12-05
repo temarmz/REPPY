@@ -59,7 +59,7 @@ export function createSubscriptionPayment(
     studentId,
     kind: 'payment',
     lessonDelta: Math.max(1, Math.floor(input.lessons)),
-    amountRub: Math.max(0, Math.round(input.amountRub)),
+    amountRub: Math.max(0, Math.round(input.amountRub * 100) / 100),
     paymentMethod: input.paymentMethod,
     occurredAt: input.occurredAt,
     createdAt: now,
@@ -76,7 +76,7 @@ export function updateSubscriptionPayment(
   return {
     ...entry,
     lessonDelta: Math.max(1, Math.floor(input.lessons)),
-    amountRub: Math.max(0, Math.round(input.amountRub)),
+    amountRub: Math.max(0, Math.round(input.amountRub * 100) / 100),
     paymentMethod: input.paymentMethod,
     occurredAt: input.occurredAt,
     comment: input.comment?.trim() || undefined,

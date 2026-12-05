@@ -132,6 +132,13 @@ public struct Assignment: Codable, Identifiable, ReppySendable {
         status == "assigned" && !sessions.contains(where: { $0.assignment_id == id && $0.completed_at != nil }) && (role == .trainer || format == .online || scheduled_for == today || sessions.contains { $0.assignment_id == id && $0.completed_at == nil })
     }
 }
+extension WorkoutSession {
+    public static func newestFirst(_ lhs: WorkoutSession, _ rhs: WorkoutSession) -> Bool {
+        if lhs.completed_at == rhs.completed_at { return lhs.id < rhs.id }
+        return (lhs.completed_at ?? "") > (rhs.completed_at ?? "")
+    }
+}
+
 public struct SetResult: Codable, Identifiable, Equatable, ReppySendable {
     public var session_id: String
     public var exercise_instance_id: String
@@ -285,7 +292,7 @@ public enum ReppyValidation {
     }
     public static func student(_ student: Student) -> String? {
         let name = student.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !(2...120).contains(name.count) { return "Укажи имя длиной от 2 до 120 символов." }
+        if !(2...120).contains(name.unicodeScalars.count) { return "Укажи имя длиной от 2 до 120 символов." }
         if let height = student.height_cm, !height.isFinite || !(50...260).contains(height) { return "Укажи рост от 50 до 260 см." }
         if let weight = student.weight_kg, !weight.isFinite || !(20...500).contains(weight) { return "Укажи вес от 20 до 500 кг." }
         return nil

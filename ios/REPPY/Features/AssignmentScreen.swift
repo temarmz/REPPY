@@ -11,6 +11,13 @@ struct AssignmentScreen: View {
     @State private var date = Date()
     @State private var time = Date()
     @State private var confirmDelete = false
+    private var unchangedSchedule: Bool {
+        guard let current = store.data.assignments.first(where: { $0.id == assignmentID }) else { return true }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm"
+        return current.scheduled_for == ReppyDate.day(date) && String((current.scheduled_time ?? "").prefix(5)) == formatter.string(from: time)
+    }
     @ViewBuilder var body: some View {
         if let session = store.data.session(for: assignmentID), session.completed_at != nil {
             SessionResultScreen(sessionID: session.id, showsSuccessArt: session.id == finishedSessionID)
@@ -85,8 +92,8 @@ struct AssignmentScreen: View {
                             ReppyDateField(title: "Новая дата", date: $date)
                             ReppyDateField(title: "Новое время", date: $time, time: true)
                         }
-                    }.reppyFormActions(saveTitle: "Отправить", saveLabel: "Отправить тренеру", cancelIcon: true, disabled: ReppyDate.day(date) < ReppyDate.day(), busy: store.busy, hasChanges: false, save: {
-                        guard let assignment = store.data.assignments.first(where: { $0.id == assignmentID }) else { return }
+                    }.reppyFormActions(saveTitle: "Отправить", saveLabel: "Отправить тренеру", cancelIcon: true, disabled: unchangedSchedule || ReppyDate.day(date) < ReppyDate.day(), busy: store.busy, hasChanges: !unchangedSchedule, allowsKeepDraft: false, save: {
+                        guard !unchangedSchedule, let assignment = store.data.assignments.first(where: { $0.id == assignmentID }), assignment.reschedule_requested_at == nil else { return }
                         let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "HH:mm"
                         Task { if await store.run({ try await store.requestReschedule(assignment, date: date, time: formatter.string(from: time)) }) { reschedule = false } }
                     }, discard: { reschedule = false })

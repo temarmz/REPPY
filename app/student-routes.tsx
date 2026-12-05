@@ -101,6 +101,7 @@ function StudentAssignmentDetails({
       {assignment.trainerName && <Paragraph>Тренер: {assignment.trainerName}</Paragraph>}
       {simultaneousAssignments(data, assignment) && <Paragraph>На это время назначена ещё одна тренировка. Уточни расписание у тренеров.</Paragraph>}
       <Paragraph className="student-assignment-meta"><Icon name={assignment.format === 'online' ? 'workout' : 'calendar'} /><Inline>{formatScheduleDay(assignment.scheduledFor)}</Inline><Inline aria-hidden="true">·</Inline><Time dateTime={assignmentDateTime(assignment)}>{assignment.format === 'online' ? 'Онлайн · в удобное время' : assignmentTimeLabel(assignment)}</Time></Paragraph>
+      {canStart && <ActionButton className="student-start-button" icon="workout" onClick={onStart}>{activeSession ? 'Продолжить тренировку' : 'Начать тренировку'}</ActionButton>}
       {!completed && assignment.rescheduleRequest ? <Section className="student-request-status"><Icon name="check" /><Box><Strong>Новое время предложено</Strong><Paragraph>{formatScheduleDay(assignment.rescheduleRequest.scheduledFor)} · {assignment.rescheduleRequest.scheduledTime}</Paragraph><Small>Тренер увидит запрос и подтвердит или отклонит его.</Small></Box></Section> : canRequestReschedule && <ActionButton variant="secondary" className="student-reschedule-button" icon="calendar" aria-expanded={requestOpen} onClick={() => setRequestOpen((current) => !current)}>Предложить другое время</ActionButton>}
 
       {canRequestReschedule && requestOpen && !assignment.rescheduleRequest && <Section className="student-reschedule-form">
@@ -114,7 +115,6 @@ function StudentAssignmentDetails({
       </Section>}
 
       {completedSession && <ActionButton variant="secondary" icon="check" onClick={() => go(`/student/calendar/sessions/${completedSession.id}`)}>Посмотреть результат</ActionButton>}
-      {canStart && <ActionButton className="student-start-button" icon="workout" onClick={onStart}>{activeSession ? 'Продолжить тренировку' : 'Начать тренировку'}</ActionButton>}
       {!completed && !canStart && <Paragraph>{assignment.scheduledFor < dateKey() ? 'Назначенный день уже прошёл. Свяжись с тренером, чтобы выбрать новое время.' : 'Очную тренировку можно начать в назначенный день.'}</Paragraph>}
       <SectionHeading title={<>Упражнения</>} className="workout-plan-heading"></SectionHeading>
       <ReadOnlyExerciseList workout={workout} />
@@ -126,9 +126,12 @@ function StudentAssignmentDetails({
 function StudentHome({ data, onOpen }: { data: DemoState; onOpen: (assignmentId: string) => void }) {
   const horizon = new Date();
   horizon.setDate(horizon.getDate() + 14);
+  const started = new Set(data.sessions.filter(item => !item.completedAt).map(item => item.assignmentId));
+  const today = dateKey();
+  const rank = (item: Assignment) => started.has(item.id) ? 0 : item.scheduledFor < today ? 2 : 1;
   const assignments = data.assignments
     .filter((item) => item.studentId === data.activeStudentId && item.status === 'assigned' && (item.format === 'online' || item.scheduledFor >= dateKey() || data.sessions.some((session) => session.assignmentId === item.id && !session.completedAt)) && item.scheduledFor <= dateKey(horizon))
-    .sort((a, b) => assignmentSortValue(a).localeCompare(assignmentSortValue(b)));
+    .sort((a, b) => rank(a) - rank(b) || assignmentSortValue(a).localeCompare(assignmentSortValue(b)) || a.id.localeCompare(b.id));
   const mainAssignment = assignments[0];
   const mainSession = mainAssignment && data.sessions.find((item) => item.assignmentId === mainAssignment.id && !item.completedAt);
   const mainWorkout = mainAssignment && (mainSession ? findSessionWorkout(data, mainSession) : findAssignmentWorkout(data, mainAssignment));

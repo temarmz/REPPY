@@ -7,25 +7,35 @@ public struct ExecutionSnapshot: Codable, Equatable, ReppySendable {
 
 /// Mirrors updateSessionWorkout / workoutFromSession in app/reppy-data.ts.
 public enum WorkoutExecution {
+    public static func setActualAmount(_ amount: Double, result: inout SetResult, editingHistory: Bool) {
+        result.actual_reps = ReppyValidation.integer(amount)
+        result.completed = editingHistory && result.actual_reps > 0
+    }
+
     public static func initialResults(sessionID: String, workout: Workout) -> [SetResult] {
         workout.exercises.flatMap { exercise in
             exercise.plannedSets.enumerated().map { index, plan in makeResult(sessionID: sessionID, exercise: exercise, number: index + 1, plan: plan) }
         }
     }
 
-    public static func reconcile(sessionID: String, previous: Workout, proposed: Workout, results: [SetResult]) -> ExecutionSnapshot {
+    public static func reconcile(sessionID: String, previous: Workout, proposed: Workout, results: [SetResult], editingHistory: Bool = false) -> ExecutionSnapshot {
         let previousResults = results.filter { $0.session_id == sessionID }
         let workout = proposed
         let reconciled = workout.exercises.flatMap { exercise -> [SetResult] in
             let old = previous.exercises.first { $0.id == exercise.id }
             return exercise.plannedSets.enumerated().map { index, plan in
                 guard var result = previousResults.first(where: { $0.exercise_instance_id == exercise.id && $0.set_number == index + 1 }) else {
-                    return makeResult(sessionID: sessionID, exercise: exercise, number: index + 1, plan: plan)
+                    var added = makeResult(sessionID: sessionID, exercise: exercise, number: index + 1, plan: plan)
+                    added.completed = editingHistory && added.actual_reps > 0
+                    return added
                 }
                 let previousPlan = old.flatMap { $0.plannedSets.indices.contains(index) ? $0.plannedSets[index] : nil }
                 // User-entered facts survive plan edits; untouched defaults follow
                 // the new plan, just like the web client's reducer.
-                if result.actual_reps == previousPlan?.targetReps { result.actual_reps = plan.targetReps }
+                if result.actual_reps == previousPlan?.targetReps && result.actual_reps != plan.targetReps {
+                    result.actual_reps = plan.targetReps
+                    if editingHistory { result.completed = result.actual_reps > 0 }
+                }
                 if result.actual_weight == previousPlan?.targetWeight { result.actual_weight = plan.targetWeight }
                 return result
             }

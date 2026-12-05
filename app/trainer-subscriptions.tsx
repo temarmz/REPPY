@@ -1,6 +1,7 @@
 import { Field } from './ui/patterns';
 import { Page, Section, Inline, Strong, Box, Small, Paragraph, Italic, Card, Fieldset, Legend } from './ui/elements';
-import { useEffect, useMemo, useState } from 'react';
+import { ClearDraftAfterSave } from './draft-account';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import {
   dateKey,
   type DemoState,
@@ -14,7 +15,7 @@ import { DatePickerField } from './ui/workout-schedule-fields';
 import { ActionButton, FormError, Button, Input, Textarea } from './ui/controls';
 import { subscriptionBalance, subscriptionEntriesFor, type PaymentInput } from './subscription-ledger';
 import ConfirmationModal from './ui/confirmation-modal';
-import { go } from './navigation';
+import { go, RELEASE_ROUTE_STATE_EVENT, useRoutePath } from './navigation';
 import PageHeader from './route-page-header';
 import { lessonWord, subscriptionBalanceLabel, subscriptionTone } from './workout-display';
 import { clearUiDraft, isDraftDateString, loadUiDraft, saveUiDraft } from './ui-persistence';
@@ -25,6 +26,10 @@ function formatRubles(amount = 0) {
 
 function paymentMethodLabel(method?: PaymentMethod) {
   return method === 'transfer' ? 'перевод' : 'наличные';
+}
+
+function paymentDay(value: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : dateKey(new Date(value));
 }
 
 function formatSubscriptionDate(value: string) {
@@ -105,6 +110,8 @@ export function SubscriptionPaymentForm({
   onDelete?: () => void;
 }) {
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const route = useRoutePath();
+  const clearAfterSave = useContext(ClearDraftAfterSave);
   const [baseline, setBaseline] = useState(initial);
   const source = baseline ?? defaults;
   const paymentChanged = Boolean(initial && baseline && (initial.revision !== baseline.revision || initial.updatedAt !== baseline.updatedAt));
@@ -118,9 +125,9 @@ export function SubscriptionPaymentForm({
     lessons: String(source?.lessonDelta ?? 8),
     amountRub: String(source?.amountRub ?? 11400),
     paymentMethod: source?.paymentMethod ?? 'cash' as PaymentMethod,
-    occurredAt: baseline?.occurredAt.slice(0, 10) ?? dateKey(),
+    occurredAt: baseline?.occurredAt ? paymentDay(baseline.occurredAt) : dateKey(),
     comment: baseline?.comment ?? '',
-  }), [baseline?.comment, baseline?.occurredAt, source?.lessonDelta, source?.amountRub, source?.paymentMethod]);
+  }), [baseline, source?.lessonDelta, source?.amountRub, source?.paymentMethod]);
   const [lessons, setLessons] = useState(typeof restoredDraft?.lessons === 'string' ? restoredDraft.lessons : initialValues.lessons);
   const [amountRub, setAmountRub] = useState(typeof restoredDraft?.amountRub === 'string' ? restoredDraft.amountRub : initialValues.amountRub);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(restoredDraft?.paymentMethod === 'cash' || restoredDraft?.paymentMethod === 'transfer' ? restoredDraft.paymentMethod : initialValues.paymentMethod);
@@ -137,17 +144,18 @@ export function SubscriptionPaymentForm({
   const loadLatest = () => {
     if (!initial) return;
     setBaseline(initial); setLessons(String(initial.lessonDelta)); setAmountRub(String(initial.amountRub ?? 0));
-    setPaymentMethod(initial.paymentMethod ?? 'cash'); setOccurredAt(initial.occurredAt.slice(0, 10));
+    setPaymentMethod(initial.paymentMethod ?? 'cash'); setOccurredAt(paymentDay(initial.occurredAt));
     setComment(initial.comment ?? ''); setError(''); clearUiDraft(draftKey);
   };
   const save = () => {
     if (paymentChanged) return setError('Платёж изменён в другом клиенте. Загрузи актуальное пополнение перед сохранением.');
     const parsedLessons = Number(lessons);
-    const parsedAmount = Number(amountRub);
+    const parsedAmount = /^\d{1,10}([.,]\d{1,2})?$/.test(amountRub.trim()) ? Number(amountRub.replace(',', '.')) : NaN;
     if (!Number.isInteger(parsedLessons) || parsedLessons <= 0) return setError('Укажи целое количество занятий больше нуля.');
     if (!Number.isFinite(parsedAmount) || parsedAmount < 0) return setError('Укажи корректную стоимость.');
     if (!occurredAt) return setError('Укажи дату оплаты.');
-    clearUiDraft(draftKey);
+    clearAfterSave(draftKey);
+    window.dispatchEvent(new CustomEvent(RELEASE_ROUTE_STATE_EVENT, { detail: route }));
     onSave({ expectedRevision: baseline?.revision, lessons: parsedLessons, amountRub: parsedAmount, paymentMethod, occurredAt, comment });
   };
   return (
@@ -156,7 +164,7 @@ export function SubscriptionPaymentForm({
       <Section className="subscription-payment-form">
         <Box className="subscription-form-grid">
           <Field label={<>Количество занятий</>} ><Input type="number" min="1" step="1" inputMode="numeric" value={lessons} onChange={(event) => { setLessons(event.target.value); setError(''); }} /></Field>
-          <Field label={<>Стоимость, ₽</>} ><Input type="number" min="0" step="1" inputMode="numeric" value={amountRub} onChange={(event) => { setAmountRub(event.target.value); setError(''); }} /></Field>
+          <Field label={<>Стоимость, ₽</>} ><Input type="text" inputMode="decimal" value={amountRub} onChange={(event) => { setAmountRub(event.target.value); setError(''); }} /></Field>
         </Box>
         <Fieldset className="payment-method-field">
           <Legend>Способ оплаты</Legend>

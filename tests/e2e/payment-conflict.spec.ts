@@ -13,12 +13,21 @@ test('an old payment form cannot overwrite a new lesson count and reload pins it
   await page.goto('/__qa_payment__');
   const lessons = page.getByRole('spinbutton', { name: 'Количество занятий' });
   await expect(lessons).toHaveValue('2');
+  const amount = page.getByLabel('Стоимость, ₽');
+  for (const value of ['', ' ', '-1', '12,345', 'нет']) {
+    await amount.fill(value);
+    await page.getByRole('button', { name: 'Сохранить изменения' }).click();
+    await expect(page.getByText('Укажи корректную стоимость.')).toBeVisible();
+    expect(await page.evaluate(() => window.paymentConflictQa.saves)).toEqual([]);
+  }
   await page.evaluate(() => window.paymentConflictQa.remote());
   await page.getByRole('textbox', { name: /Комментарий/ }).fill('Только комментарий');
   await page.getByRole('button', { name: 'Сохранить изменения' }).click();
   expect(await page.evaluate(() => window.paymentConflictQa.saves)).toEqual([]);
   await page.getByRole('button', { name: 'Загрузить актуальное пополнение' }).click();
   await expect(lessons).toHaveValue('3');
+  await expect(amount).toHaveValue('0');
+  await amount.fill('99,50');
   await page.getByRole('button', { name: 'Сохранить изменения' }).click();
-  expect(await page.evaluate(() => window.paymentConflictQa.saves)).toMatchObject([{ lessons: 3, expectedRevision: 2 }]);
+  expect(await page.evaluate(() => window.paymentConflictQa.saves)).toMatchObject([{ lessons: 3, amountRub: 99.5, expectedRevision: 2 }]);
 });

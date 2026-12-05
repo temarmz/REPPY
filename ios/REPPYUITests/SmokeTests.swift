@@ -515,7 +515,9 @@ final class SmokeTests: XCTestCase {
                     app.descendants(matching: .any).matching(identifier: "form-cancel").firstMatch.tap()
                     if app.buttons["Удалить изменения"].exists { app.buttons["Удалить изменения"].tap() }
                 }
-                app.buttons["Календарь"].tap()
+                let calendarTab = app.buttons["Календарь"]
+                XCTAssertTrue(calendarTab.wait(for: \.isHittable, toEqual: true, timeout: 5))
+                calendarTab.tap()
                 XCTAssertTrue(app.buttons["Сегодня"].waitForExistence(timeout: 5))
                 app.buttons["Следующий месяц"].tap(); app.buttons["Сегодня"].tap()
                 let calendar = XCTAttachment(screenshot: app.screenshot()); calendar.name = "calendar-\(role)-\(theme)"; calendar.lifetime = .keepAlways; add(calendar)

@@ -9,7 +9,7 @@ import { observeMobileViewport } from '../mobile-viewport';
 import { observeWorkoutFieldFocus } from '../workout-field-focus';
 
 export type AppArea = 'trainer' | 'student';
-export type AppTheme = 'dark' | 'light';
+export type AppTheme = 'dark' | 'light' | 'system';
 
 type NavigationItem = {
   label: string;

@@ -90,3 +90,11 @@ test('повторные списания сохраняют все возвра
   assert.equal(new Set(entries.map(entry => entry.id)).size, 6);
   assert.equal(entries.filter(entry => entry.kind === 'session-refund').length, 3);
 });
+
+test('при создании и исправлении платежа сохраняются копейки и явный ноль', () => {
+  const input = { lessons: 2, amountRub: 99.5, paymentMethod: 'cash', occurredAt: '2026-11-29' };
+  const entry = createSubscriptionPayment('artem', input);
+  assert.equal(entry.amountRub, 99.5);
+  assert.equal(updateSubscriptionPayment(entry, { ...input, amountRub: 0.01 }).amountRub, 0.01);
+  assert.equal(updateSubscriptionPayment(entry, { ...input, amountRub: 0 }).amountRub, 0);
+});

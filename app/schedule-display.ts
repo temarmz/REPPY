@@ -36,7 +36,7 @@ export function dateAfter(value: string, days: number) {
 }
 
 export function assignmentSortValue(assignment: Assignment) {
-  return `${assignment.scheduledFor} ${assignment.scheduledTime ?? '23:59'}`;
+  return `${assignment.scheduledFor} ${assignment.scheduledTime || '24:00'} ${assignment.id}`;
 }
 
 export function assignmentTimeLabel(assignment: Assignment) {

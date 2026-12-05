@@ -6,6 +6,20 @@ import XCTest
 #endif
 
 final class CoreTests: XCTestCase {
+    func testUnicodeLimitsMatchPostgresCharacters() throws {
+        let data = try TestFixtures.load()
+        var student = try XCTUnwrap(data.students.first)
+        student.name = String(repeating: "я", count: 117) + "е\u{0308}💪"
+        XCTAssertNil(ReppyValidation.student(student))
+        student.name += "я"
+        XCTAssertNotNil(ReppyValidation.student(student))
+        var definition = try XCTUnwrap(data.definitions.first)
+        definition.name = String(repeating: "я", count: 157) + "е\u{0308}💪"
+        XCTAssertNil(ReppyValidation.definition(definition, definitions: []))
+        definition.name += "я"
+        XCTAssertNotNil(ReppyValidation.definition(definition, definitions: []))
+    }
+
     func testDefinitionValidationMatchesWebContract() throws {
         struct ValidationCase: Decodable {
             var title: String

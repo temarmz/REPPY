@@ -9,7 +9,8 @@ extension AppStore {
                         format: TrainingFormat, original: Assignment? = nil, repeatedFrom: String? = nil) async throws {
         try requireTrainer()
         if let message = ReppyValidation.workout(workout) { throw APIError.message(message) }
-        guard data.relationships.contains(where: { $0.id == relationshipID }) else { throw APIError.message("Выбери ученика.") }
+        guard data.relationships.contains(where: { $0.id == relationshipID && $0.status == "active" }) else { throw APIError.message("Выбери подключённого ученика.") }
+        if let original, original.relationship_id != relationshipID { throw APIError.message("Нельзя изменить ученика назначенной тренировки.") }
         var values: [String: Any] = ["relationship_id": relationshipID, "scheduled_for": ReppyDate.day(date),
             "scheduled_time": format == .inPerson ? time : NSNull(), "format": format.rawValue,
             "timezone": TimeZone.current.identifier, "workout_snapshot": try jsonObject(workout),
@@ -52,8 +53,9 @@ extension AppStore {
         if !isDemo { try await loadData() }
     }
     func requestReschedule(_ assignment: Assignment, date: Date, time: String) async throws {
-        guard assignment.format == .inPerson, assignment.status == "assigned", assignment.scheduled_for >= ReppyDate.day(), data.session(for: assignment.id) == nil else { throw APIError.message("Перенос для этой тренировки недоступен. Свяжись с тренером.") }
+        guard assignment.reschedule_requested_at == nil, assignment.format == .inPerson, assignment.status == "assigned", assignment.scheduled_for >= ReppyDate.day(), data.session(for: assignment.id) == nil else { throw APIError.message("Перенос для этой тренировки недоступен. Свяжись с тренером.") }
         guard ReppyDate.day(date) >= ReppyDate.day() else { throw APIError.message("Выбери сегодняшнюю или будущую дату.") }
+        guard ReppyDate.day(date) != assignment.scheduled_for || time != String((assignment.scheduled_time ?? "").prefix(5)) else { throw APIError.message("Измени дату или время.") }
         if isDemo {
             guard let index = data.assignments.firstIndex(where: { $0.id == assignment.id }) else { return }
             data.assignments[index].reschedule_scheduled_for = ReppyDate.day(date)
@@ -201,7 +203,7 @@ extension AppStore {
     }
     func createInvitation(name: String, existing: Relationship? = nil) async throws -> StudentInvitationLink {
         try requireTrainer()
-        guard name.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 else { throw APIError.message("Введи имя ученика, минимум 2 символа.") }
+        guard (2...120).contains(name.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count) else { throw APIError.message("Укажи имя длиной от 2 до 120 символов.") }
         if let existing, existing.status != "invited" { throw APIError.conflict }
         if isDemo {
             let studentID = existing?.student_id ?? UUID().uuidString.lowercased()

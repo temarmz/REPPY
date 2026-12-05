@@ -1258,9 +1258,10 @@ body.modal-open .bottom-nav { display: none; }
 .calendar-grid button.outside { color: var(--palette-555b54); }
 .calendar-grid button:disabled { color: var(--palette-3d423d); cursor: not-allowed; opacity: .55; }
 .calendar-grid button.today { border-color: var(--tint-ffffff-420); color: var(--palette-white); }
+.calendar-grid button.today > span { text-decoration: underline; text-underline-offset: var(--space-2); }
 .calendar-grid button.selected { background: var(--palette-ecefe9); color: var(--ink); }
 .calendar-grid button i { position: absolute; right: 50%; bottom: 7px; width: var(--size-8); min-width: 0; height: var(--size-8); border: 0; border-radius: 50%; padding: 0; background: var(--lime); box-shadow: none; content: ''; transform: translateX(50%); }
-.calendar-grid button.selected i { background: var(--lime); }
+.calendar-grid button.selected i { background: var(--ink); }
 .calendar-agenda { margin-top: var(--space-30); }
 .calendar-agenda .section-heading > span { color: var(--muted); font-size: var(--font-size-13); font-weight:var(--font-weight-750); }
 .agenda-list { display: grid; gap: var(--card-list-gap); }
@@ -1661,7 +1662,7 @@ body.modal-open .bottom-nav { display: none; }
 .custom-muscle-groups { display: flex; flex-wrap: wrap; gap: var(--space-7); }
 .custom-muscle-groups button { min-height: var(--control-height-small); border: 0; border-radius: var(--control-radius); padding: var(--space-8) var(--space-11); background: var(--button-bg); color: var(--text-primary); font-size: var(--button-font-size); font-weight: var(--font-weight-800); }
 .custom-muscle-groups button.selected { background: var(--lime); color: var(--ink); }
-.custom-exercise-hint { color: var(--text-secondary); font-size: var(--font-size-14); }
+.custom-exercise-hint { color: var(--error-color); font-size: var(--font-size-14); }
 .exercise-plan-list p { line-height: 1.55; }
 
 .section-actions { display: grid; gap: var(--space-12); margin-block: var(--card-list-gap); }
@@ -2026,6 +2027,10 @@ body.modal-open .bottom-nav { display: none; }
 .athlete-details-compact .athlete-form { margin-top: var(--space-18); }
 .progress-set-number { color: var(--muted); }
 .progress-sets .progress-set { white-space: nowrap; }
+@media (max-width: 600px) {
+  .progress-sets > div { flex-direction: column; }
+  :is(.schedule-workout-picker-page, .subscription-payment-page) .page-header { margin-bottom: var(--space-12); }
+}
 .progress-comparison-values { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-6); font-size: var(--font-size-13); line-height: 1.5; }
 .progress-comparison-values > span { white-space: nowrap; }
 .progress-comparison-change { font-size: var(--font-size-14); font-weight:var(--font-weight-650); color: var(--paper); }
@@ -2204,7 +2209,7 @@ textarea::placeholder { color: var(--field-placeholder); opacity: 1; }
 .active-header-copy strong { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; }
 .active-header-copy .save-state { color: var(--muted); font-size: var(--font-size-11); font-style: normal; font-weight:var(--font-weight-800); }
 .active-header-copy .save-state.saving { color: var(--palette-ffd166); }
-.active-header-copy .save-state.error { color: var(--palette-dc7d73); }
+.active-header-copy .save-state.error { color: var(--error-color); }
 
 .app-status-banner {
   position: fixed;
@@ -2497,9 +2502,8 @@ html[data-theme="light"] .calendar-grid button { background: var(--button-bg); c
 html[data-theme="light"] .calendar-grid button.outside { color: var(--palette-687166); }
 html[data-theme="light"] .calendar-grid button:disabled { color: var(--palette-b7bdb4); }
 html[data-theme="light"] .calendar-grid button.today { border-color: var(--tint-192317-320); color: var(--palette-171b16); }
-html[data-theme="light"] .calendar-grid button.selected { background: var(--surface); color: var(--text-primary); border-color: var(--lime-strong); }
+html[data-theme="light"] .calendar-grid button.selected { background: var(--lime); color: var(--ink); border-color: var(--lime-strong); }
 html[data-theme="light"] .calendar-grid button i,
-html[data-theme="light"] .calendar-grid button.selected i { background: var(--lime); }
 html[data-theme="light"] .agenda-list p { color: var(--palette-596157); }
 html[data-theme="light"] .agenda-tail b { background: var(--surface-2); color: var(--palette-465043); }
 
@@ -2542,7 +2546,7 @@ html[data-theme="light"] .exercise-navigation { border-top-color: var(--divider)
 
 html[data-theme="light"] :is(.eyebrow, .side-demo b, .section-heading button:not(.schedule-add-button), .schedule-add-button, .empty-day-plus, .history-date, .reschedule-request-card time, .active-timing b, .active-exercise-number, .active-coach-note small, .bodyweight-set-label strong, .client-subscription, .subscription-card > header span, .subscription-history-summary > span, .recent-payments > span, .success-subscription, .trend-up, .picker-list > button.added small, .readonly-exercise-card > header > span, .result-exercises header span, .result-exercises p i, .design-kit-statuses .completed) { color: var(--lime-strong); }
 html[data-theme="light"] :is(.reschedule-notification-row > span, .empty-state > span, .history-copy-icon, .student-request-status > .ui-icon, .exercise-coach-note .ui-icon, .active-coach-note > .ui-icon, .active-edit-toggle .ui-icon, .exercise-comment-button .ui-icon, .active-exercise-footer-actions button .ui-icon, .result-coach-note .ui-icon, .readonly-coach-note .ui-icon, .student-subscription-status > span, .subscription-entry-delta.positive, .session-subscription-status > .ui-icon, .feedback-intro > span, .success-mood .ui-icon, .session-feedback strong .ui-icon) { color: var(--lime-strong); }
-html[data-theme="light"] :is(.activity-row b, .recent-card span, .empty-state button, .profile-hero div span, .done-badge, .form-section-heading > span, .exercise-editor-head > span, .add-exercise, .picker-list button > span, .exercise-plan-list article > span, .agenda-status, .history-status.completed, .reschedule-request-card > div:first-child > span, .active-exercise-title p, .active-header-copy .save-state, .payment-method-field button.selected) { color: var(--lime-strong); }
+html[data-theme="light"] :is(.activity-row b, .recent-card span, .empty-state button, .profile-hero div span, .done-badge, .form-section-heading > span, .exercise-editor-head > span, .add-exercise, .picker-list button > span, .exercise-plan-list article > span, .agenda-status, .history-status.completed, .reschedule-request-card > div:first-child > span, .active-exercise-title p, .active-header-copy .save-state:not(.error, .saving), .payment-method-field button.selected) { color: var(--lime-strong); }
 html[data-theme="light"] :is(.readonly-coach-note, .reschedule-request-card p, .student-request-status p, .exercise-coach-note, .active-coach-note strong, .exercise-instruction-body p, .subscription-entry-list p, .confirmation-sheet > p) { color: var(--palette-465043) !important; }
 html[data-theme="light"] .readonly-exercise-card h2 { border-top-color: var(--tint-4f7111-140); color: var(--palette-465043); }
 html[data-theme="light"] .athlete-details { border-top-color: var(--divider); }
@@ -2635,7 +2639,7 @@ button[data-ui-size="large"] { min-height: var(--control-height-large); }
 .segmented-control button[aria-pressed="true"] { background: var(--lime); color: var(--ink); }
 
 .progress-filters { display: flex; flex-wrap: wrap; gap: var(--space-12); margin-bottom: var(--space-16); }
-.progress-filters input, .progress-filters select { flex: 1 1 160px; min-width: 0; height: var(--control-height-medium); border-radius: var(--control-radius); border: 1px solid var(--field-outline); padding: var(--space-12); background: var(--field-bg); color: var(--text-primary); font: inherit; }
+.progress-filters input, .progress-filters select { flex: 1 1 13em; min-width: 0; height: var(--control-height-medium); border-radius: var(--control-radius); border: 1px solid var(--field-outline); padding: var(--space-12); background: var(--field-bg); color: var(--text-primary); font: inherit; }
 
 .finish-illustration { display: block; width: var(--size-128); height: var(--size-128); object-fit: contain; margin: 0 auto; }
 

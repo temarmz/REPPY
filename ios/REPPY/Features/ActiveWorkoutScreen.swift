@@ -21,6 +21,7 @@ struct ActiveWorkoutScreen: View {
     @State private var debounce: Task<Void, Never>?
     @State private var finish = false
     @State private var structure = false
+    @State private var selectedExerciseID: String?
     @State private var reorder = false
     @State private var picker = false
     @State private var charge = true
@@ -30,6 +31,7 @@ struct ActiveWorkoutScreen: View {
     @State private var didFinish = false
     @State private var instruction: WorkoutExercise?
     @State private var confirmReload = false
+    @State private var discardCorrection = false
     @State private var draftAccount = ""
     private var draftKey: String { "\(editingHistory ? "correction" : "active"):\(sessionID)" }
     @ViewBuilder var body: some View {
@@ -46,16 +48,16 @@ struct ActiveWorkoutScreen: View {
                     ReppyButton(title: "Загрузить актуальную тренировку", icon: "arrow.clockwise", disabled: saving || store.busy) { confirmReload = true }
                 }
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    ReppyWorkoutOverview(elapsed: elapsed(from: value.session.started_at, now: context.date), completed: value.results.filter(\.completed).count, total: value.results.count)
+                    ReppyWorkoutOverview(elapsed: elapsed(from: value.session.started_at, now: value.session.completed_at.flatMap(ReppyDate.parse) ?? context.date), completed: value.results.filter(\.completed).count, total: value.results.count)
                 }
                 ReppyExerciseSectionHeader(reorder: value.workout.exercises.count > 1 ? { reorder = true } : nil, add: nil)
                 ForEach(Array(value.workout.exercises.enumerated()), id: \.element.id) { index, exercise in
-                    ReppyActiveExerciseCard(exercise: exercise, results: Binding(get: { draft?.results ?? [] }, set: { draft?.results = $0 }), number: index + 1,
+                    ReppyActiveExerciseCard(exercise: exercise, results: Binding(get: { draft?.results ?? [] }, set: { draft?.results = $0 }), number: index + 1, editingHistory: editingHistory,
                         onInstruction: { instruction = exercise },
                         onAddSet: { addSet(to: exercise.id) },
                         onRemoveSet: { removeLastSet(from: exercise.id, setID: exercise.plannedSets.last?.id) },
                         canRemoveSet: exercise.plannedSets.count > 0,
-                        onMoveUp: { moveExercise(exercise.id, by: -1) }, onMoveDown: { moveExercise(exercise.id, by: 1) }, onEditPlan: { structure = true },
+                        onMoveUp: { moveExercise(exercise.id, by: -1) }, onMoveDown: { moveExercise(exercise.id, by: 1) }, onEditPlan: { selectedExerciseID = exercise.id; structure = true },
                         canMoveUp: index > 0, canMoveDown: index + 1 < value.workout.exercises.count,
                         onDelete: { if (draft?.workout.exercises.count ?? 0) > 1 { draft?.workout.exercises.removeAll { $0.id == exercise.id } } },
                         canDelete: value.workout.exercises.count > 1,
@@ -65,6 +67,11 @@ struct ActiveWorkoutScreen: View {
                 }
                 ReppyButton(title: editingHistory ? "Сохранить исправления" : "Завершить тренировку", icon: "checkmark", kind: .primary, disabled: saving || store.busy) {
                     if editingHistory { Task { await flush(); if revision == savedRevision { dismiss() } } } else { finish = true }
+                }
+                if editingHistory && revision != savedRevision {
+                    ReppyButton(title: "Удалить черновик исправлений", icon: "trash", kind: .danger, disabled: saving || store.busy) {
+                        discardCorrection = true
+                    }
                 }
             } else { ReppyEmpty(title: "Не удалось открыть тренировку", message: "Вернись к плану и обнови данные.") }
         }.toolbar {
@@ -80,9 +87,9 @@ struct ActiveWorkoutScreen: View {
                 changed()
             }
             .onChange(of: store.busy) { _, busy in
-                if !busy, !saving, !restoringRemote, store.error == nil, !store.conflict, revision != savedRevision { Task { await flush() } }
+                if !editingHistory, !busy, !saving, !restoringRemote, store.error == nil, !store.conflict, revision != savedRevision { Task { await flush() } }
             }
-            .onChange(of: store.networkAvailable) { _, available in if available { Task { await flush() } } }
+            .onChange(of: store.networkAvailable) { _, available in if available && !editingHistory { Task { await flush() } } }
             .onChange(of: store.data.sessions.first(where: { $0.id == sessionID })?.revision) { _, _ in
                 syncServerVersionIfClean()
             }
@@ -107,7 +114,7 @@ struct ActiveWorkoutScreen: View {
             }
             .sheet(item: $instruction) { exercise in NavigationStack { InstructionScreen(exercise: exercise) } }
             .sheet(isPresented: $structure) {
-                if draft != nil { NavigationStack { ActiveStructureScreen(workout: Binding(get: { draft!.workout }, set: { draft?.workout = $0 }), relationshipID: relationshipID,
+                if draft != nil { NavigationStack { ActiveStructureScreen(selectedExerciseID: selectedExerciseID, workout: Binding(get: { draft!.workout }, set: { draft?.workout = $0 }), relationshipID: relationshipID,
                     measurementLocked: { id in draft?.results.contains { $0.exercise_instance_id == id && $0.actual_reps != 0 } == true }) } }
             }
             .sheet(isPresented: $reorder) {
@@ -116,11 +123,21 @@ struct ActiveWorkoutScreen: View {
             .sheet(isPresented: $picker) {
                 NavigationStack { ExercisePickerScreen(exercises: Binding(get: { draft?.workout.exercises ?? [] }, set: { draft?.workout.exercises = $0 }), keepLastExercise: true) }
             }
+            .confirmationDialog("Удалить черновик? Сохранённый результат не изменится.", isPresented: $discardCorrection, titleVisibility: .visible) {
+                Button("Удалить черновик", role: .destructive) {
+                    do {
+                        try DraftStorage.remove(account: draftAccount, key: draftKey)
+                        savedRevision = revision
+                        dismiss()
+                    } catch { store.present(error) }
+                }
+                Button("Продолжить редактирование", role: .cancel) {}
+            }
             .confirmationDialog("Изменения тренировки отличаются на двух устройствах. Выбери, какой вариант сохранить.", isPresented: $confirmReload, titleVisibility: .visible) {
                 Button("Сохранить мой вариант") { Task {
                     guard let local = draft else { return }
                     await store.reload()
-                    guard store.error == nil, let remote = store.data.sessions.first(where: { $0.id == sessionID }), remote.completed_at == nil else { return }
+                    guard store.error == nil, let remote = store.data.sessions.first(where: { $0.id == sessionID }), (remote.completed_at == nil || editingHistory) else { return }
                     baseResults = store.data.sessionResults(sessionID)
                     draft = SessionDraft(session: remote, workout: local.workout, results: local.results)
                     revision += 1; savedRevision = 0
@@ -189,7 +206,7 @@ struct ActiveWorkoutScreen: View {
     }
     private func reconcileResults(previous: Workout? = nil) {
         guard let value = draft else { return }
-        let next = WorkoutExecution.reconcile(sessionID: sessionID, previous: previous ?? value.session.workout_snapshot, proposed: value.workout, results: value.results)
+        let next = WorkoutExecution.reconcile(sessionID: sessionID, previous: previous ?? value.session.workout_snapshot, proposed: value.workout, results: value.results, editingHistory: editingHistory)
         if next.workout != value.workout { draft?.workout = next.workout }
         if next.results != value.results { draft?.results = next.results }
     }
@@ -197,7 +214,11 @@ struct ActiveWorkoutScreen: View {
         guard let draft, (draft.session.completed_at == nil || editingHistory), !completed else { return }
         if let saved = store.data.sessions.first(where: { $0.id == sessionID }), draft.workout == saved.workout_snapshot,
            draft.results.sorted(by: { $0.id < $1.id }) == store.data.sessionResults(sessionID).sorted(by: { $0.id < $1.id }) {
-            savedRevision = revision; status = "Все изменения сохранены"; return
+            savedRevision = revision; status = "Все изменения сохранены"
+            if editingHistory {
+                do { try DraftStorage.remove(account: store.accountKey, key: draftKey) } catch { store.present(error) }
+            }
+            return
         }
         revision += 1; status = "Есть несохранённые изменения"
         do { try DraftStorage.save(draft, account: store.accountKey, key: draftKey) } catch { store.present(error) }
@@ -260,19 +281,22 @@ struct ActiveWorkoutScreen: View {
 struct ActiveStructureScreen: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    var selectedExerciseID: String? = nil
     @Binding var workout: Workout
     var relationshipID: String
     var measurementLocked: (String) -> Bool = { _ in false }
     @State private var picker = false
     @State private var reorder = false
     var body: some View {
+        ScrollViewReader { proxy in
         ReppyPage(back: true, title: "План выполнения") {
             ReppyExerciseSectionHeader(reorder: workout.exercises.count > 1 ? { reorder = true } : nil, add: { picker = true })
             ForEach($workout.exercises) { $exercise in
                 ExerciseEditorCard(exercise: $exercise, relationshipID: relationshipID, onDelete: {
                     if workout.exercises.count > 1 { workout.exercises.removeAll { $0.id == exercise.id } }
-                }, canDelete: workout.exercises.count > 1, measurementLocked: measurementLocked(exercise.id), isActive: true)
+                }, canDelete: workout.exercises.count > 1, measurementLocked: measurementLocked(exercise.id), isActive: true).id(exercise.id)
             }
+        }.onAppear { if let selectedExerciseID { proxy.scrollTo(selectedExerciseID, anchor: .top) } }
         }.reppyFormActions(saveTitle: "Готово", showsCancel: false, hasChanges: false, save: { dismiss() }, discard: {})
         .sheet(isPresented: $reorder) { NavigationStack { ReppyExerciseOrderEditor(exercises: $workout.exercises) } }
         .sheet(isPresented: $picker) { NavigationStack { ExercisePickerScreen(exercises: $workout.exercises, keepLastExercise: true) } }

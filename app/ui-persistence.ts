@@ -131,7 +131,9 @@ export function saveAllDaysPreference(value: boolean) {
 export function loadThemePreference(): AppTheme {
   if (typeof window === 'undefined') return 'dark';
   try {
-    return window.localStorage.getItem(THEME_PREFERENCE) === 'light' ? 'light' : 'dark';
+    const value = window.localStorage.getItem(THEME_PREFERENCE);
+    if (value === 'system') return 'system';
+    return value === 'light' ? 'light' : 'dark';
   } catch {
     return 'dark';
   }
@@ -222,6 +224,21 @@ export function saveUiDraft<T>(key: string, value: T) {
     window.localStorage.setItem(storageKey(UI_DRAFT_PREFERENCE, key), JSON.stringify(stored));
   } catch {
     // Drafts remain available until the current WebView is unloaded.
+  }
+}
+
+// A successful request may finish after the user has already started another draft.
+export function draftAcknowledgement(key: string) {
+  const storage = storageKey(UI_DRAFT_PREFERENCE, key);
+  try {
+    const submitted = window.localStorage.getItem(storage);
+    return () => {
+      try {
+        if (submitted && window.localStorage.getItem(storage) === submitted) clearUiDraft(key);
+      } catch { /* Keep the draft if storage became unavailable. */ }
+    };
+  } catch {
+    return () => undefined;
   }
 }
 

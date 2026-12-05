@@ -3,6 +3,7 @@ import { createInitialState, type DemoState, type Student } from './reppy-data';
 import { applyReppyCommand, type ReppyCommand } from './reppy-commands';
 import { isReppyConflictError, type ReppyRepository } from './reppy-repository';
 import { createBrowserRepository } from './browser-repository.ts';
+import { draftAcknowledgement } from './ui-persistence';
 import { createPersistenceQueue } from './persistence-queue';
 
 export type PersistencePhase = 'loading' | 'idle' | 'saving' | 'error';
@@ -14,6 +15,7 @@ type ReppyDataController = {
   persistencePhase: PersistencePhase;
   persistenceError: Error | null;
   persistenceConflict: boolean;
+  clearAfterSave: (key: string) => void;
   retryPersistence: () => void;
   reloadCurrentData: () => void;
   reset: () => void;
@@ -40,6 +42,14 @@ export function useReppyData(
   const lifetime = useMemo(() => ({ repository, loadAttempt }), [repository, loadAttempt]);
   const [loadedLifetime, setLoadedLifetime] = useState<RepositoryLifetime | null>(null);
   const hydrated = loadedLifetime === lifetime;
+  const pendingDrafts = useRef(new Map<string, () => void>());
+  const clearAfterSave = useCallback((key: string) => {
+    pendingDrafts.current.set(key, draftAcknowledgement(key));
+  }, []);
+  const acknowledgeDrafts = useCallback(() => {
+    pendingDrafts.current.forEach(clear => clear());
+    pendingDrafts.current.clear();
+  }, []);
   const dataRef = useRef(data);
   const loadedSnapshotRef = useRef<DemoState | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -71,12 +81,16 @@ export function useReppyData(
 
   useEffect(() => {
     let cancelled = false;
+    const drafts = pendingDrafts.current;
     repositoryLifetimeRef.current = lifetime;
     const queue = repository.execute ? createPersistenceQueue(repository, (phase, error) => {
       if (cancelled) return;
       setPersistenceError(error ?? null);
       setPersistencePhase(phase);
-      if (phase === 'idle') setReloadAttempt(current => current + 1);
+      if (phase === 'idle') {
+        acknowledgeDrafts();
+        setReloadAttempt(current => current + 1);
+      }
     }) : null;
     remoteQueueRef.current = queue;
 
@@ -99,10 +113,11 @@ export function useReppyData(
     return () => {
       cancelled = true;
       if (repositoryLifetimeRef.current === lifetime) repositoryLifetimeRef.current = null;
+      drafts.clear();
       queue?.dispose();
       if (remoteQueueRef.current === queue) remoteQueueRef.current = null;
     };
-  }, [lifetime, repository]);
+  }, [acknowledgeDrafts, lifetime, repository]);
 
   useEffect(() => {
     if (!hydrated || !repository.subscribe) return;
@@ -166,6 +181,7 @@ export function useReppyData(
     void request
       .then(() => {
         if (cancelled || version !== saveVersionRef.current) return;
+        acknowledgeDrafts();
         setPersistenceError(null);
         setPersistencePhase('idle');
       })
@@ -178,7 +194,7 @@ export function useReppyData(
     return () => {
       cancelled = true;
     };
-  }, [data, hydrated, repository, saveAttempt]);
+  }, [acknowledgeDrafts, data, hydrated, repository, saveAttempt]);
 
   useEffect(() => {
     if (!hydrated || persistencePhase !== 'error' || isReppyConflictError(persistenceError)) return;
@@ -261,6 +277,7 @@ export function useReppyData(
 
   const reset = useCallback(() => {
     const initial = createInitialState();
+    pendingDrafts.current.clear();
     remoteQueueRef.current?.discard();
     dataRef.current = initial;
     setData(initial);
@@ -268,6 +285,7 @@ export function useReppyData(
   }, []);
 
   const reloadCurrentData = useCallback(() => {
+    pendingDrafts.current.clear();
     remoteQueueRef.current?.discard();
     setPersistenceError(null);
     setPersistencePhase('loading');
@@ -294,6 +312,7 @@ export function useReppyData(
     persistencePhase,
     persistenceError,
     persistenceConflict: isReppyConflictError(persistenceError),
+    clearAfterSave,
     retryPersistence,
     reloadCurrentData,
     reset,

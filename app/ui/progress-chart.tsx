@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { WorkoutExercise } from '../reppy-data';
 import { bestProgressSet, progressMetric, progressNumber, progressSetLabel, type ProgressEntry } from '../exercise-progress';
 import Icon from './icon';
-import { repetitionWord } from '../workout-display';
+import { exerciseMetadata, repetitionWord } from '../workout-display';
 import { ActionButton, Button } from './controls';
 
 const dateLabel = (entry: ProgressEntry) => new Date(entry.timestamp).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -15,7 +15,10 @@ function ResultSets({ entry }: { entry: ProgressEntry }) {
       const visible = block.sets.filter((set) => set.valid);
       if (!visible.length) return null;
 
+      const metadata = exerciseMetadata(block.exercise);
+      const load = block.exercise.loadMode === 'external' ? 'С весом' : 'Свой вес';
       return <Box key={block.exercise.id}>
+        <Small>{metadata.split(' · ').includes(load) ? metadata : `${metadata} · ${load}`}</Small>
         {entry.blocks.length > 1 && <Small>Блок {index + 1}</Small>}
         {visible.map((set) => <Inline className="progress-set" key={set.number}><Inline className="progress-set-number">{set.number}.</Inline> {progressSetLabel(block.exercise, set.result!)}</Inline>)}
       </Box>;
@@ -55,7 +58,8 @@ export default function ProgressChart({ entries, exercise, go, sessionHref = (se
   const plot = (label: string, values: number[], secondary = false) => {
     const bottom = secondary ? 109 : 145;
     const top = 18;
-    const maximum = Math.max(1, Math.ceil(Math.max(...values) * 1.1));
+    const scale = secondary || !showReps ? 2 : 1;
+    const maximum = scale * Math.max(1, Math.ceil(Math.max(...values) * 1.1 / scale));
     const points = ordered.map((entry, index) => ({
       x: maxTime === minTime ? (left + right) / 2 : left + (entry.timestamp - minTime) / (maxTime - minTime) * (right - left),
       y: bottom - values[index] / maximum * (bottom - top),

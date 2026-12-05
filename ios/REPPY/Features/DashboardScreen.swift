@@ -10,7 +10,7 @@ struct DashboardScreen: View {
         return store.data.assignments.filter { assignment in
             (isTrainer || assignment.status == "assigned") && (isTrainer || ownRelationshipIDs.contains(assignment.relationship_id)) &&
             (assignment.scheduled_for >= today || assignment.format == .online || activeSessionAssignments.contains(assignment.id)) && assignment.scheduled_for <= horizon
-        }.sorted { ($0.scheduled_for + ($0.scheduled_time ?? "")) < ($1.scheduled_for + ($1.scheduled_time ?? "")) }
+        }.sorted { ($0.scheduled_for, $0.scheduled_time ?? "24:00", $0.id) < ($1.scheduled_for, $1.scheduled_time ?? "24:00", $1.id) }
     }
     var body: some View {
         ReppyPage(lazyContent: true) {
@@ -53,7 +53,9 @@ struct DashboardScreen: View {
                     }
                 }
             } else {
-                let studentUpcoming = upcoming.filter { $0.scheduled_for >= today } + upcoming.filter { $0.scheduled_for < today }
+                let started = Set(store.data.sessions.filter { $0.completed_at == nil }.map(\.assignment_id))
+                let waiting = upcoming.filter { !started.contains($0.id) }
+                let studentUpcoming = upcoming.filter { started.contains($0.id) } + waiting.filter { $0.scheduled_for >= today } + waiting.filter { $0.scheduled_for < today }
                 if store.ownRelationshipIDs.count == 1 && !store.ownSubscriptions.isEmpty {
                     NavigationLink { ProfileScreen() } label: { ReppyBalanceSummary(balance: store.ownBalance) }.buttonStyle(.plain).accessibilityLabel("Абонемент: открыть профиль")
                 }
@@ -74,22 +76,26 @@ struct DashboardScreen: View {
 struct AssignmentAgendaRow: View {
     @EnvironmentObject private var store: AppStore
     var assignment: Assignment
+    private var currentWorkout: Workout { store.data.session(for: assignment.id)?.workout_snapshot ?? assignment.workout_snapshot }
     var card = true
     var schedule = false
     var dayContext = false
     private var subtitle: String {
         let when = dayContext ? (assignment.format == .online ? "Онлайн · в удобное время" : String((assignment.scheduled_time ?? "—").prefix(5))) : assignment.scheduleLabel
-        return store.isTrainer ? "\(when) · \(assignment.workout_snapshot.name)" : "\(when) · \(store.data.trainerName(for: assignment.relationship_id) ?? "Тренер")"
+        let session = store.data.session(for: assignment.id)
+        let details = [session?.mood?.title].compactMap { $0 }.filter { !$0.isEmpty }
+        let base = store.isTrainer ? "\(when) · \(currentWorkout.name)" : "\(when) · \(store.data.trainerName(for: assignment.relationship_id) ?? "Тренер")"
+        return ([base] + details).joined(separator: " · ")
     }
     var body: some View {
         if schedule {
-            ReppyScheduleLink(name: store.data.student(for: assignment)?.name ?? "Ученик", workout: assignment.workout_snapshot.name,
+            ReppyScheduleLink(name: store.data.student(for: assignment)?.name ?? "Ученик", workout: currentWorkout.name,
                 time: assignment.format == .online ? "Онлайн" : String((assignment.scheduled_time ?? "—").prefix(5)), completed: assignment.status == "completed") {
                 destination
             }
         } else {
-            ReppyAgendaLink(title: store.isTrainer ? store.data.student(for: assignment)?.name ?? "Ученик" : assignment.workout_snapshot.name,
-                subtitle: subtitle, completed: assignment.status == "completed", card: card) {
+            ReppyAgendaLink(title: store.isTrainer ? store.data.student(for: assignment)?.name ?? "Ученик" : currentWorkout.name,
+                subtitle: subtitle, completed: assignment.status == "completed", card: card, comment: store.data.session(for: assignment.id)?.comment) {
                 destination
             }
         }
@@ -102,6 +108,7 @@ struct AssignmentAgendaRow: View {
 struct AssignmentCard: View {
     @EnvironmentObject private var store: AppStore
     var assignment: Assignment
+    private var currentWorkout: Workout { store.data.session(for: assignment.id)?.workout_snapshot ?? assignment.workout_snapshot }
     var focus = false
     private var progress: (completed: Int, total: Int)? {
         guard let session = store.data.session(for: assignment.id), session.completed_at == nil else { return nil }
@@ -110,8 +117,8 @@ struct AssignmentCard: View {
     }
     var body: some View {
         if focus {
-        ReppyWorkoutFocus(name: assignment.workout_snapshot.name, schedule: assignment.scheduleLabel + (store.ownRelationshipIDs.count > 1 ? " · \(store.data.trainerName(for: assignment.relationship_id) ?? "Тренер")" : ""),
-            preview: assignment.workout_snapshot.exercises.prefix(3).map(\.name).joined(separator: " · "), completed: assignment.status == "completed", progress: progress) {
+        ReppyWorkoutFocus(name: currentWorkout.name, schedule: assignment.scheduleLabel + (store.ownRelationshipIDs.count > 1 ? " · \(store.data.trainerName(for: assignment.relationship_id) ?? "Тренер")" : ""),
+            preview: currentWorkout.exercises.prefix(3).map(\.name).joined(separator: " · "), completed: assignment.status == "completed", progress: progress) {
             if let session = store.data.session(for: assignment.id), session.completed_at != nil { SessionResultScreen(sessionID: session.id) }
             else { AssignmentScreen(assignmentID: assignment.id) }
         }
@@ -119,8 +126,8 @@ struct AssignmentCard: View {
             ReppyCard {
                 if store.isTrainer { ReppyCaption(text: store.data.student(for: assignment)?.name ?? "Ученик") }
                 ReppyCaption(text: assignment.scheduleLabel)
-                ReppyTitle(text: assignment.workout_snapshot.name)
-                ReppyText(text: assignment.workout_snapshot.exercises.prefix(3).map(\.name).joined(separator: " · "), tone: .secondary)
+                ReppyTitle(text: currentWorkout.name)
+                ReppyText(text: currentWorkout.exercises.prefix(3).map(\.name).joined(separator: " · "), tone: .secondary)
                 if let progress {
                     ReppyProgressBar(completed: progress.completed, total: progress.total)
                     ReppyCaption(text: "Тренировка начата")

@@ -159,6 +159,9 @@ final class ScreenAuditTests: XCTestCase {
             capture(app, "unified-finish-" + role + "-" + theme)
             app.terminate()
         }
+    }
+
+    @MainActor func testCorrectedAmountRemainsCompleted() {
         let app = XCUIApplication()
         app.launchArguments = ["--demo-trainer", "--audit-screen", "result", "--audit-namespace", UUID().uuidString]
         app.launch()
@@ -167,6 +170,21 @@ final class ScreenAuditTests: XCTestCase {
         XCTAssertTrue(edit.waitForExistence(timeout: 10)); edit.tap()
         XCTAssertTrue(app.textFields["Название тренировки"].waitForExistence(timeout: 5))
         capture(app, "history-correction")
+        let amount = app.textFields.matching(NSPredicate(format: "label BEGINSWITH %@", "Фактически,")).firstMatch
+        XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        amount.tap()
+        let previous = amount.value as? String ?? ""
+        amount.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count) + "37")
+        app.buttons["dismiss-keyboard"].firstMatch.tap()
+        let saveChanges = app.buttons["Сохранить исправления"]
+        for _ in 0..<20 { if saveChanges.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(saveChanges.isHittable)
+        saveChanges.tap()
+        XCTAssertTrue(app.navigationBars["Результат тренировки"].waitForExistence(timeout: 8))
+        let corrected = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Подход 1, 37")).firstMatch
+        for _ in 0..<12 { if corrected.exists { break }; app.swipeUp() }
+        XCTAssertTrue(corrected.exists, app.debugDescription)
+        XCTAssertEqual(corrected.value as? String, "Выполнен")
         app.terminate()
     }
 
@@ -299,6 +317,7 @@ final class ScreenAuditTests: XCTestCase {
         let start = app.buttons["Начать тренировку"], reschedule = app.buttons["Предложить другое время"]
         XCTAssertTrue(reschedule.waitForExistence(timeout: 5)); XCTAssertLessThan(start.frame.minY, reschedule.frame.minY)
         reschedule.tap(); XCTAssertTrue(app.navigationBars["Перенос"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Отправить тренеру"].isEnabled)
         capture(app, "flow-reschedule-initial-date")
         app.navigationBars.buttons["form-cancel"].tap(); XCTAssertTrue(start.waitForExistence(timeout: 5)); XCTAssertFalse(app.staticTexts["Запрошен перенос"].exists)
         app.terminate()

@@ -1,9 +1,9 @@
 import { Badge } from './ui/patterns';
 import { SectionHeading } from './ui/patterns';
 import { Page, Section, Box, Inline, Strong, Small, Paragraph, Bold } from './ui/elements';
-import { Button } from './ui/controls';
+import { ActionButton, Button } from './ui/controls';
 import { useState } from 'react';
-import { dateKey, findAssignmentWorkout, findSessionWorkout, type DemoState, type Student, type Workout } from './reppy-data';
+import { newestSessionFirst, formatDay, dateKey, findAssignmentWorkout, findSessionWorkout, type DemoState, type Student, type Workout } from './reppy-data';
 import Icon from './ui/icon';
 import EmptyState from './ui/empty-state';
 import MonthDatePicker from './ui/month-date-picker';
@@ -38,6 +38,7 @@ export default function WorkoutCalendar({ data, area }: { data: DemoState; area:
     setSelectedDayState(day);
     try { window.sessionStorage.setItem(calendarStateKey(area), day); } catch { /* best effort */ }
   };
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [assignDate, setAssignDate] = useState<string | null>(null);
   const assignments = data.assignments
     .filter((item) => area === 'trainer' || item.studentId === data.activeStudentId)
@@ -62,6 +63,7 @@ export default function WorkoutCalendar({ data, area }: { data: DemoState; area:
         }}
       />
 
+      {selectedDay.slice(0, 7) !== dateKey(today).slice(0, 7) && <ActionButton variant="secondary" onClick={() => setSelectedDay(dateKey(today))}>Сегодня</ActionButton>}
       <Section className="calendar-agenda">
         <SectionHeading title={<>{selectedTitle}</>} >
           {area === 'trainer' && isScheduleDate(selectedDay) && <Button className="schedule-add-button" type="button" aria-label={`Назначить тренировку на ${selectedTitle}`} onClick={() => data.students.length ? setAssignDate(selectedDay) : go('/trainer/clients/invite')}><Icon name="plus" /></Button>}
@@ -82,6 +84,14 @@ export default function WorkoutCalendar({ data, area }: { data: DemoState; area:
           );
         })}</Box> : <EmptyState icon="calendar" title="Свободный день" text={area === 'trainer' ? 'У команды нет тренировок в этот день.' : 'На этот день тренировка не запланирована.'} />}
       </Section>
+      {area === 'student' && <Section className="section-block">
+        <ActionButton variant="secondary" aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}>История тренировок</ActionButton>
+        {historyOpen && <Box className="connected-list">
+          {data.sessions.filter(item => item.studentId === data.activeStudentId && item.completedAt).sort(newestSessionFirst).map(item =>
+            <Button className="session-row" key={item.id} onClick={() => go(`/student/calendar/sessions/${item.id}`)}><Inline><Strong>{item.workoutSnapshot.name}</Strong><Small>{formatDay(item.completedAt)}{item.mood && ` · ${moodLabel(item.mood)}`}</Small></Inline><Icon name="chevron-right" /></Button>)}
+          {!data.sessions.some(item => item.studentId === data.activeStudentId && item.completedAt) && <Paragraph>Ещё нет результатов</Paragraph>}
+        </Box>}
+      </Section>}
       {assignDate && <ScheduleStudentPicker
         date={assignDate}
         students={data.students}

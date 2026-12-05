@@ -37,6 +37,7 @@ struct ExercisePickerScreen: View {
     var body: some View {
         ReppyPage(back: true, nativeList: true, compactList: true, title: exercises == nil ? "Упражнение" : "Добавить упражнения") {
             ReppyPicker(title: "Мышечная группа", selection: $muscle) { Text("Все").tag("Все"); ForEach(reppyMuscles, id: \.self) { Text($0).tag($0) } }
+            if let exercises { ReppyCaption(text: "В тренировке: \(exercises.wrappedValue.count)") }
             if store.isTrainer {
                 ReppyButton(title: "Создать своё упражнение", icon: "plus") { createDefinition = true }
             }
@@ -45,6 +46,9 @@ struct ExercisePickerScreen: View {
             }.sorted(by: ExerciseDefinition.ordered)
             if definitions.isEmpty { ReppyEmpty(title: "Ничего не найдено", message: "Измени поиск или выбери другую мышечную группу.") }
             ForEach(definitions) { definition in
+                if store.isTrainer, let owner = definition.owner_id, owner == store.profile?.id {
+                    ReppyLink(title: "Изменить «\(definition.name)»", icon: "pencil") { DefinitionFormScreen(original: definition) }
+                }
                 if let exercises {
                     ReppyExerciseQuantityRow(name: definition.name, subtitle: definition.metadata,
                         count: exercises.wrappedValue.filter { $0.exerciseId == definition.id }.count,
@@ -56,18 +60,20 @@ struct ExercisePickerScreen: View {
                 } else { ReppyChoiceRow(title: definition.name, subtitle: definition.metadata) { add(definition) }.disabled(store.busy) }
             }
         }.toolbar { ToolbarItem(placement: .confirmationAction) { Button(exercises == nil ? "Закрыть" : "Готово") { dismiss() } } }
-            .navigationDestination(isPresented: $createDefinition) { DefinitionFormScreen(onSaved: add) }
+            .navigationDestination(isPresented: $createDefinition) { DefinitionFormScreen(seedName: search, seedMuscle: muscle, onSaved: add) }
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Поиск")
     }
 }
 struct ExerciseLibraryScreen: View {
+    @State private var muscle = "Все"
     @EnvironmentObject private var store: AppStore
     @State private var search = ""
     var body: some View {
         ReppyPage(back: true, title: "Библиотека упражнений") {
             ReppySearch(text: $search)
+            ReppyPicker(title: "Мышечная группа", selection: $muscle) { Text("Все").tag("Все"); ForEach(reppyMuscles, id: \.self) { Text($0).tag($0) } }
             ReppyLink(title: "Создать упражнение", icon: "plus") { DefinitionFormScreen() }
-            let definitions = store.data.definitions.filter { $0.matchesSearch(search) }.sorted(by: ExerciseDefinition.ordered)
+            let definitions = store.data.definitions.filter { $0.matchesSearch(search) && (muscle == "Все" || $0.muscle_groups.contains(muscle) || $0.primary_muscle == muscle) }.sorted(by: ExerciseDefinition.ordered)
             if definitions.isEmpty {
                 ReppyEmpty(title: search.isEmpty ? "Библиотека пока пуста" : "Ничего не найдено", message: search.isEmpty ? "Создай первое упражнение, чтобы использовать его в тренировках." : "Измени название в поиске или создай своё упражнение.")
             }
@@ -88,6 +94,8 @@ struct DefinitionFormScreen: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     var original: ExerciseDefinition? = nil
+    var seedName = ""
+    var seedMuscle = "Все"
     var onSaved: ((ExerciseDefinition) -> Void)? = nil
     @State private var id = UUID().uuidString.lowercased()
     @State private var name = ""
@@ -112,13 +120,14 @@ struct DefinitionFormScreen: View {
         ReppyPage(back: true, title: "Упражнение") {
             ReppyCaption(text: original == nil ? "Своё упражнение" : "Изменить упражнение")
             ReppyCard {
-                ReppyField(title: "Название", text: $name, placeholder: "Например: тяга полотенца")
+                ReppyField(title: "Название", text: $name, error: !name.isEmpty && validationError?.contains("название") == true ? validationError : nil, placeholder: "Например: тяга полотенца")
+                ReppyCaption(text: "От 2 до 160 символов")
                 ReppyField(title: "Оборудование", text: $equipment, placeholder: "Например: гантели")
                 ReppyExerciseModes(loadMode: $loadMode, measureType: $measureType, compact: false)
                 ReppyMultiplePicker(title: "Мышечные группы", options: reppyMuscles, selection: $groups)
-                if let validationError { ReppyText(text: validationError, tone: .secondary) }
+                if let validationError, !name.isEmpty, !validationError.contains("название") { ReppyText(text: validationError, tone: .secondary) }
             }
-        }.reppyFormActions(disabled: validationError != nil, busy: store.busy, hasChanges: initialDraft != nil && initialDraft != formValue, save: {
+        }.reppyFormActions(saveTitle: onSaved == nil ? "Сохранить" : "Сохранить и добавить", disabled: validationError != nil, busy: store.busy, hasChanges: initialDraft != nil && initialDraft != formValue, save: {
                 let definition = self.definition
                 Task { if await store.run({
                     try await store.saveDefinition(definition, isNew: original == nil)
@@ -129,6 +138,7 @@ struct DefinitionFormScreen: View {
             }).onAppear {
             guard !initialized else { return }; initialized = true
             if let original { id = original.id; name = original.name; equipment = original.equipment; groups = Set(original.muscle_groups); loadMode = original.load_mode; measureType = original.measure_type }
+            if original == nil { name = seedName; if reppyMuscles.contains(seedMuscle) { groups = [seedMuscle] } }
             initialDraft = formValue
             if let draft: DefinitionDraft = store.restoreDraft(key: draftKey) {
                 id = draft.id; name = draft.name; equipment = draft.equipment; groups = draft.groups; loadMode = draft.loadMode; measureType = draft.measureType

@@ -32,7 +32,12 @@ struct PaymentFormScreen: View {
         return lessons != initialDraft.lessons || amount != initialDraft.amount || method != initialDraft.method || date != initialDraft.date || comment != initialDraft.comment
     }
     private var lessonsError: String? { (Int(lessons) ?? 0) > 0 ? nil : "Укажи целое количество занятий больше нуля." }
-    private var amountError: String? { ReppyValidation.number(amount) != nil ? nil : "Укажи корректную стоимость." }
+    private var changedPayment: SubscriptionEntry? {
+        guard let previous = draftOriginal, let latest = store.data.subscriptions.first(where: { $0.id == previous.id }),
+              latest.revision != previous.revision else { return nil }
+        return latest
+    }
+    private var amountError: String? { amount.trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^[0-9]{1,10}([.,][0-9]{1,2})?$"#, options: .regularExpression) != nil ? nil : "Укажи корректную стоимость." }
     private var draftKey: String { "payment:\(original?.id ?? relationshipID + ":new")" }
     var body: some View {
         ReppyPage(back: true, title: "Пополнение") {
@@ -44,11 +49,23 @@ struct PaymentFormScreen: View {
                 }
                 ReppyPaymentMethodPicker(selection: $method)
                 ReppyDateField(title: "Дата оплаты", date: $date)
-                ReppyField(title: "Комментарий", text: $comment, multiline: true)
-                ReppyCaption(text: "\(comment.count)/240 · необязательно")
+                ReppyField(title: "Комментарий", text: $comment, multiline: true, characterLimit: 240)
             }
-            if original != nil { ReppyButton(title: "Удалить это пополнение", icon: "trash", kind: .danger, disabled: store.busy) { confirmDelete = true } }
-        }.reppyFormActions(saveTitle: original == nil ? "Добавить" : "Сохранить", saveLabel: original == nil ? "Добавить пополнение" : "Сохранить изменения", busy: store.busy, hasChanges: hasChanges, save: {
+            if let latest = changedPayment {
+                ReppyText(text: "Платёж изменён. При загрузке актуальной версии введённые значения будут удалены.", tone: .secondary)
+                ReppyButton(title: "Загрузить актуальное пополнение", icon: "arrow.clockwise") {
+                    draftOriginal = latest
+                    lessons = String(latest.lesson_delta)
+                    amount = (latest.amount_rub ?? 0).reppyNumber
+                    method = latest.payment_method ?? "cash"
+                    date = ReppySubscriptionDate.value(latest.occurred_at)
+                    comment = latest.comment ?? ""
+                    initialDraft = PaymentDraft(id: id, lessons: lessons, amount: amount, method: method, date: date, comment: comment, original: latest)
+                    saveDraft()
+                }
+            }
+            if original != nil { ReppyButton(title: "Удалить это пополнение", icon: "trash", kind: .danger, disabled: store.busy || changedPayment != nil) { confirmDelete = true } }
+        }.reppyFormActions(saveTitle: original == nil ? "Добавить" : "Сохранить", saveLabel: original == nil ? "Добавить пополнение" : "Сохранить изменения", disabled: changedPayment != nil, busy: store.busy, hasChanges: hasChanges, save: {
                 attempted = true
                 guard lessonsError == nil, amountError == nil else { return }
                 Task {
@@ -58,6 +75,7 @@ struct PaymentFormScreen: View {
                         try DraftStorage.remove(account: store.accountKey, key: draftKey)
                     }
                     if saved { presentation.wrappedValue.dismiss() }
+                    else if store.conflict { await store.reload() }
                 }
             }, discard: {
                 do { try DraftStorage.remove(account: store.accountKey, key: draftKey); presentation.wrappedValue.dismiss() } catch { store.present(error) }
@@ -73,7 +91,7 @@ struct PaymentFormScreen: View {
             }
 
         }.onChange(of: [lessons, amount, method]) { _, _ in saveDraft() }
-            .onChange(of: comment) { _, _ in if comment.count > 240 { comment = String(comment.prefix(240)) }; saveDraft() }
+            .onChange(of: comment) { _, _ in saveDraft() }
             .onChange(of: date) { _, _ in saveDraft() }
         .confirmationDialog("Удалить пополнение? Баланс будет пересчитан, списания тренировок сохранятся.", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Удалить", role: .destructive) { Task { if let draftOriginal, await store.run({

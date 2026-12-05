@@ -29,7 +29,14 @@ struct ReppyProgressChart: View {
         AxisMarks(values: .automatic(desiredCount: 3)) {
             AxisGridLine()
             AxisValueLabel(format: monthly ? .dateTime.month(.abbreviated) : .dateTime.day().month(.abbreviated),
-                           anchor: .top, collisionResolution: .greedy)
+                           anchor: .top, collisionResolution: .greedy).foregroundStyle(ReppyTheme.text)
+        }
+    }
+
+    @AxisContentBuilder private func valueAxis(repetitions: Bool) -> some AxisContent {
+        AxisMarks(values: repetitions ? .automatic(minimumStride: 1.0, desiredCount: 4) : .automatic(desiredCount: 4)) {
+            AxisGridLine()
+            AxisValueLabel().foregroundStyle(ReppyTheme.text)
         }
     }
 
@@ -40,7 +47,8 @@ struct ReppyProgressChart: View {
         Chart(ordered) { point in
             LineMark(x: .value("Дата", point.date), y: .value(unit, metric == "max" ? point.maximum : point.total)).foregroundStyle(ReppyTheme.trendUp).symbol(.circle)
             if point.id == selected?.id { RuleMark(x: .value("Выбранное занятие", point.date)).foregroundStyle(ReppyTheme.secondary) }
-        }.chartXAxis { dateAxis }.chartYAxisLabel(unit).frame(height: 180)
+        }.chartXAxis { dateAxis }.chartYAxis { valueAxis(repetitions: unit == MeasureType.reps.label) }
+            .chartYAxisLabel { Text(unit).foregroundStyle(ReppyTheme.text) }.frame(height: 180)
             .chartXSelection(value: $selectedDate)
             .onChange(of: selectedDate) { _, date in
                 if let date { selectedID = ordered.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }?.id }
@@ -52,7 +60,8 @@ struct ReppyProgressChart: View {
                 LineMark(x: .value("Дата", point.date), y: .value("Повторы", point.bestSet?.actual_reps ?? 0))
                     .foregroundStyle(ReppyTheme.trendDown).symbol(.circle)
                 if point.id == selected?.id { RuleMark(x: .value("Выбранное занятие", point.date)).foregroundStyle(ReppyTheme.secondary) }
-            }.chartXAxis { dateAxis }.chartYAxisLabel(MeasureType.reps.label).frame(height: 120)
+            }.chartXAxis { dateAxis }.chartYAxis { valueAxis(repetitions: true) }
+                .chartYAxisLabel { Text(MeasureType.reps.label).foregroundStyle(ReppyTheme.text) }.frame(height: 120)
                 .chartXSelection(value: $selectedDate)
                 .accessibilityLabel("Повторы подхода с показанным весом")
         }

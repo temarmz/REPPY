@@ -110,6 +110,7 @@ struct ReppyExerciseQuantityRow: View {
 }
 
 struct ReppyExerciseHeader<Actions: View>: View {
+    @Environment(\.dynamicTypeSize) private var titleSize
     @EnvironmentObject private var store: AppStore
     var exercise: WorkoutExercise
     var number: Int? = nil
@@ -117,7 +118,8 @@ struct ReppyExerciseHeader<Actions: View>: View {
     var body: some View {
         let definition = store.data.definitions.first { $0.id == exercise.exerciseId }
         VStack(alignment: .leading, spacing: ReppyMetrics.space8) {
-            HStack(alignment: .top, spacing: ReppyMetrics.space12) {
+            let layout = titleSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: ReppyMetrics.space8)) : AnyLayout(HStackLayout(alignment: .top, spacing: ReppyMetrics.space12))
+            layout {
                 if let number { Text(String(format: "%02d", number)).reppyTypography(.caption).foregroundStyle(ReppyTheme.trendUp) }
                 ReppyHeading(text: exercise.name).frame(maxWidth: .infinity, alignment: .leading)
                 actions()
@@ -175,6 +177,7 @@ struct ReppyActiveExerciseCard: View {
     var exercise: WorkoutExercise
     @Binding var results: [SetResult]
     var number: Int? = nil
+    var editingHistory = false
     var onInstruction: () -> Void
     var onAddSet: () -> Void = {}
     var onRemoveSet: () -> Void = {}
@@ -206,7 +209,7 @@ struct ReppyActiveExerciseCard: View {
                     SetColumnLabels(loadMode: exercise.loadMode, unit: exercise.unit)
                 }
                 ForEach($results) { $result in
-                    if result.exercise_instance_id == exercise.id { ActiveSetRow(exercise: exercise, result: $result, onChange: {}) }
+                    if result.exercise_instance_id == exercise.id { ActiveSetRow(exercise: exercise, result: $result, editingHistory: editingHistory, onChange: {}) }
                 }
                 if !results.contains(where: { $0.exercise_instance_id == exercise.id }) { ReppyCaption(text: "Подходы не заданы") }
             }
@@ -332,16 +335,17 @@ struct ActiveSetRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     var exercise: WorkoutExercise
     @Binding var result: SetResult
+    var editingHistory = false
     var onChange: () -> Void
     var body: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: ReppyMetrics.space8)) : AnyLayout(HStackLayout(spacing: ReppyMetrics.space8))
         layout {
             Text(typeSize.isAccessibilitySize ? "Подход \(result.set_number)" : String(result.set_number)).font(.body).frame(width: typeSize.isAccessibilitySize ? nil : 24)
             if typeSize.isAccessibilitySize { ReppyCaption(text: exercise.unit) }
-            ReppyNumericField(title: "Фактически, \(exercise.unit), подход \(result.set_number)", value: Binding(get: { Double(result.actual_reps) }, set: { result.actual_reps = ReppyValidation.integer($0); result.completed = false }), integer: true)
+            ReppyNumericField(title: "Фактически, \(exercise.unit), подход \(result.set_number)", value: Binding(get: { Double(result.actual_reps) }, set: { WorkoutExecution.setActualAmount($0, result: &result, editingHistory: editingHistory) }), integer: true)
             if exercise.loadMode == .external {
                 if typeSize.isAccessibilitySize { ReppyCaption(text: "Фактический вес, кг") }
-                ReppyNumericField(title: "Фактический вес подхода \(result.set_number), кг", value: $result.actual_weight)
+                ReppyNumericField(title: "Фактический вес подхода \(result.set_number), кг", value: Binding(get: { result.actual_weight }, set: { result.actual_weight = $0; if editingHistory { result.completed = result.actual_reps > 0 } }))
             }
         }
     }
@@ -388,7 +392,9 @@ struct ReppySetSummaryRow: View {
             ReppyCaption(text: "Подход \(number)")
             Spacer(minLength: 0)
             Text(value).reppyTypography(.setNumber).monospacedDigit().fixedSize(horizontal: false, vertical: true)
-        }.frame(minHeight: ReppyMetrics.small).accessibilityElement(children: .combine)
+        }.frame(minHeight: ReppyMetrics.small).accessibilityElement(children: .ignore)
+            .accessibilityLabel("Подход \(number), \(value)")
+            .accessibilityValue(completed.map { $0 ? "Выполнен" : "Не выполнен" } ?? "")
     }
 }
 enum ReppyElapsedTime {

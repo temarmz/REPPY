@@ -5,6 +5,7 @@ import { Box, Page, Section, Inline, Strong, Small, Italic, Header, Paragraph, S
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import {
   TRAINER_NAME,
+  newestSessionFirst,
   findAssignmentWorkout,
   findSessionWorkout,
   formatDay,
@@ -19,6 +20,7 @@ import EmptyState from './ui/empty-state';
 import ConfirmationModal from './ui/confirmation-modal';
 import AppShell, { type AppTheme } from './ui/app-shell';
 import RetainedRouteViews from './retained-route-views';
+import { DraftAccount, ClearDraftAfterSave } from './draft-account';
 import StudentRoutes from './student-routes';
 import TrainerRoutes from './trainer-routes';
 import { AppErrorBoundary, AppErrorScreen, AppStatusBanner, DataLoadError, PersistencePhaseContext, useOnlineStatus } from './ui/app-status';
@@ -132,7 +134,7 @@ export default function ReppyApp() {
     const client = getSupabaseClient();
     return client && profileId && profileRole ? createSupabaseRepository(client, { id: profileId, role: profileRole }) : null;
   }, [profileId, profileRole]);
-  const { data, hydrated, persistencePhase, persistenceError, persistenceConflict, retryPersistence, reloadCurrentData, reset: resetData, createStudentInvitation, dispatch, setData } = useReppyData(remoteRepository);
+  const { data, hydrated, persistencePhase, persistenceError, persistenceConflict, clearAfterSave, retryPersistence, reloadCurrentData, reset: resetData, createStudentInvitation, dispatch, setData } = useReppyData(remoteRepository);
   const notesIdentity = profileId ?? (data.role === 'student' ? `demo:student:${data.activeStudentId}` : 'demo');
   const notesController = useMemo(() => {
     const client = getSupabaseClient();
@@ -149,6 +151,13 @@ export default function ReppyApp() {
   const [shellRecoveryKey, setShellRecoveryKey] = useState(0);
   const [modalLayerOpen, setModalLayerOpen] = useState(false);
   const [theme, setTheme] = useState<AppTheme>(loadThemePreference);
+  const [systemLight, setSystemLight] = useState(() => window.matchMedia('(prefers-color-scheme: light)').matches);
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-color-scheme: light)');
+    const update = () => setSystemLight(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
   const videoCleanupProfile = useRef<string | null>(null);
 
   useEffect(() => {
@@ -172,10 +181,10 @@ export default function ReppyApp() {
   }, [auth.enabled, auth.profile, auth.status, hydrated, setData]);
 
   useLayoutEffect(() => {
-    const appliedTheme: AppTheme = data.loggedIn ? theme : 'dark';
+    const appliedTheme: AppTheme = !data.loggedIn ? 'dark' : theme === 'system' ? (systemLight ? 'light' : 'dark') : theme;
     document.documentElement.dataset.theme = appliedTheme;
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', appliedTheme === 'light' ? '#f1f2eb' : '#070908');
-  }, [data.loggedIn, theme]);
+  }, [data.loggedIn, theme, systemLight]);
 
   useEffect(() => {
     let cancelled = false;
@@ -260,11 +269,12 @@ export default function ReppyApp() {
     go(role === 'trainer' ? '/trainer' : '/student');
   };
 
-  const toggleTheme = () => setTheme((current) => {
-    const next = current === 'dark' ? 'light' : 'dark';
+  const effectiveTheme = theme === 'system' ? (systemLight ? 'light' : 'dark') : theme;
+  const toggleTheme = (system = false) => {
+    const next = system ? 'system' : effectiveTheme === 'dark' ? 'light' : 'dark';
     saveThemePreference(next);
-    return next;
-  });
+    setTheme(next);
+  };
 
   const resetDemo = () => {
     void clearInstructionVideos().catch(() => undefined);
@@ -393,7 +403,8 @@ export default function ReppyApp() {
         role: auth.profile.role,
         email: auth.session?.user.email?.endsWith('@users.reppy.invalid') ? '' : auth.session?.user.email ?? '',
       } : { displayName: area === 'trainer' ? TRAINER_NAME : findStudent(data, data.activeStudentId)?.name ?? 'Ученик', role: area, email: '' }}
-      theme={theme}
+      theme={effectiveTheme}
+      followsSystem={theme === 'system'}
       onToggleTheme={toggleTheme}
       onSwitchRole={auth.enabled ? undefined : switchRole}
       onReset={resetDemo}
@@ -440,7 +451,11 @@ export default function ReppyApp() {
         systemStatus={<AppStatusBanner phase={persistencePhase} error={persistenceError} conflict={persistenceConflict} online={online} remote={auth.enabled} onRetry={retryPersistence} onReload={reloadCurrentData} hideSaving />}
       >
         <PersistencePhaseContext value={persistencePhase}>
-          <RetainedRouteViews path={path} renderRoute={renderRoute} />
+          <DraftAccount.Provider value={auth.profile?.id ?? 'demo'}>
+            <ClearDraftAfterSave.Provider value={clearAfterSave}>
+              <RetainedRouteViews path={path} renderRoute={renderRoute} />
+            </ClearDraftAfterSave.Provider>
+          </DraftAccount.Provider>
         </PersistencePhaseContext>
       </AppShell>
       </AppErrorBoundary>
@@ -455,6 +470,7 @@ export default function ReppyApp() {
 
 
 function StudentProfile({ data, studentId, onUpdate, onDeleteInvitation, showProgress = false, trainerView = false, settings }: { data: DemoState; studentId: string; onUpdate: (student: Student) => void; trainerView?: boolean; settings?: ReactNode; onDeleteInvitation?: () => void; showProgress?: boolean }) {
+  const [fullHistory, setFullHistory] = useState(false);
   const [profileTab, setProfileTab] = useState(showProgress ? 'progress' : 'data');
   const [deleteInvitation, setDeleteInvitation] = useState(false);
   const student = findStudent(data, studentId);
@@ -462,7 +478,7 @@ function StudentProfile({ data, studentId, onUpdate, onDeleteInvitation, showPro
   const assignments = data.assignments
     .filter((item) => item.studentId === studentId && item.status === 'assigned')
     .sort((a, b) => assignmentSortValue(a).localeCompare(assignmentSortValue(b)));
-  const sessions = [...data.sessions].filter((item) => item.studentId === studentId && item.completedAt).reverse();
+  const sessions = [...data.sessions].filter((item) => item.studentId === studentId && item.completedAt).sort(newestSessionFirst);
   return (
     <Page className="content-page">
       {trainerView && <Box className="student-profile-intro"><PageHeader back="/trainer/clients" semanticBack title={student.name.toUpperCase()} /><AthleteDetails student={student} onSave={onUpdate} compact /></Box>}
@@ -485,12 +501,13 @@ function StudentProfile({ data, studentId, onUpdate, onDeleteInvitation, showPro
 
       {(trainerView && student.status === 'active') || (!trainerView && !settings) ? trainerView ? <SubscriptionCard data={data} student={student} trainerView /> : <StudentSubscriptionCards data={data} student={student} /> : null}
       {trainerView && student.status === 'active' && <Section className="section-block">
-        <SectionHeading title="Последняя активность" />
-        {sessions.length ? <Box className="connected-list">{sessions.slice(0, 3).map((session) => (
+        <SectionHeading title={fullHistory ? "История тренировок" : "Последняя активность"} />
+        {sessions.length ? <Box className="connected-list">{(fullHistory ? sessions : sessions.slice(0, 3)).map((session) => (
           <ListRow className="session-row" key={session.id} type="button" onClick={() => go(`/trainer/sessions/${session.id}`)}>
             <Inline className="done-badge"><Icon name="check" /></Inline><Inline><Strong>{findSessionWorkout(data, session)?.name}</Strong><Small>{formatDay(session.completedAt)}{session.mood ? ` · ${moodLabel(session.mood)}` : ''}</Small></Inline><Italic><Icon name="chevron-right" /></Italic>
           </ListRow>
         ))}</Box> : <EmptyState icon="circle" title="Ещё нет результатов" text="Завершённые тренировки ученика появятся в этом блоке." />}
+        {sessions.length > 3 && <ActionButton variant="secondary" onClick={() => setFullHistory(!fullHistory)}>{fullHistory ? 'Показать последние' : 'История тренировок'}</ActionButton>}
       </Section>}
 
       {!trainerView && !settings && <AthleteDetails student={student} onSave={onUpdate} alwaysExpanded />}
@@ -558,10 +575,10 @@ function AthleteDetails({ student, onSave, alwaysExpanded = false, compact = fal
   const [phone, setPhone] = useState(typeof restoredDraft?.phone === 'string' ? restoredDraft.phone : student.phone ?? '');
   const [contraindications, setContraindications] = useState(typeof restoredDraft?.contraindications === 'string' ? restoredDraft.contraindications : student.contraindications ?? '');
   const [validationAttempted, setValidationAttempted] = useState(false);
-  const parsedHeight = Number(height);
+  const parsedHeight = Number(height.replace(',', '.'));
   const parsedWeight = Number(weight.replace(',', '.'));
   const nameLength = Array.from(name.trim()).length;
-  const metricError = nameLength < 2 || nameLength > 120 ? 'Укажи имя длиной от 2 до 120 символов.' : height.trim() && (!Number.isFinite(parsedHeight) || parsedHeight < 50 || parsedHeight > 260)
+  const metricError = nameLength < 2 || nameLength > 120 ? 'Укажи имя длиной от 2 до 120 символов.' : height.trim() && (!/^\d{2,3}([.,]\d{1,2})?$/.test(height.trim()) || !Number.isFinite(parsedHeight) || parsedHeight < 50 || parsedHeight > 260)
     ? 'Укажи рост от 50 до 260 см.'
     : weight.trim() && (!Number.isFinite(parsedWeight) || parsedWeight < 20 || parsedWeight > 500)
       ? 'Укажи вес от 20 до 500 кг.' : '';
@@ -611,11 +628,11 @@ function AthleteDetails({ student, onSave, alwaysExpanded = false, compact = fal
 
   return (
     <Section className={`athlete-details section-block ${compact ? 'athlete-details-compact' : ''} ${alwaysExpanded ? 'always-expanded' : ''}`}>
-      {compact ? <Box className="athlete-inline-summary"><Box><Paragraph>{[student.height ? `${student.height} см` : '', student.weight ? `${student.weight} кг` : '', student.gender && student.gender !== 'not-specified' ? genderLabel : '', student.phone].filter(Boolean).join(' · ') || 'Данные ученика не заполнены'}</Paragraph><Paragraph>Ограничения: {student.contraindications || 'не указаны'}</Paragraph></Box><Button type="button" className="wide-secondary athlete-edit-icon" aria-label="Редактировать данные ученика" title="Редактировать данные" aria-expanded={editing} onClick={() => { if (editing) { cancelEdit(); return; } startEdit(); }}><Icon name="edit" /></Button></Box> : <SectionHeading title={<>Данные и ограничения</>} >{alwaysExpanded && !editing ? <Button type="button" className="athlete-heading-edit" onClick={startEdit}><Icon name="edit" /> Редактировать</Button> : !alwaysExpanded && <Button type="button" aria-expanded={expanded} onClick={() => { setExpanded((current) => !current); if (editing) cancelEdit(); }}>{expanded ? 'Скрыть' : 'Показать'}</Button>}</SectionHeading>}
+      {compact ? <Box className="athlete-inline-summary"><Box><Paragraph>{[student.height ? `${student.height.toLocaleString('ru-RU')} см` : '', student.weight ? `${student.weight} кг` : '', student.gender && student.gender !== 'not-specified' ? genderLabel : '', student.phone].filter(Boolean).join(' · ') || 'Данные ученика не заполнены'}</Paragraph><Paragraph>Ограничения: {student.contraindications || 'не указаны'}</Paragraph></Box><Button type="button" className="wide-secondary athlete-edit-icon" aria-label="Редактировать данные ученика" title="Редактировать данные" aria-expanded={editing} onClick={() => { if (editing) { cancelEdit(); return; } startEdit(); }}><Icon name="edit" /></Button></Box> : <SectionHeading title={<>Данные и ограничения</>} >{alwaysExpanded && !editing ? <Button type="button" className="athlete-heading-edit" onClick={startEdit}><Icon name="edit" /> Редактировать</Button> : !alwaysExpanded && <Button type="button" aria-expanded={expanded} onClick={() => { setExpanded((current) => !current); if (editing) cancelEdit(); }}>{expanded ? 'Скрыть' : 'Показать'}</Button>}</SectionHeading>}
       {(compact ? editing : expanded) && (editing ? <Box className="athlete-form">
         <Field label="Имя"><Input value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" /></Field>
         <Box className="athlete-form-grid">
-          <Field label={<>Рост, см</>} ><Input type="number" min="50" max="260" inputMode="numeric" value={height} onChange={(event) => setHeight(event.target.value)} placeholder="182" /></Field>
+          <Field label={<>Рост, см</>} ><Input type="text" inputMode="decimal" value={height} onChange={(event) => setHeight(event.target.value)} placeholder="182" /></Field>
           <Field label={<>Вес, кг</>} ><Input type="number" min="20" max="500" inputMode="decimal" step="0.1" value={weight} onChange={(event) => setWeight(event.target.value)} placeholder="86" /></Field>
         </Box>
         <Field label={<>Пол</>} ><Select value={gender} onChange={(event) => setGender(event.target.value as Student['gender'])}><SelectOption value="not-specified">Не указан</SelectOption><SelectOption value="male">Мужской</SelectOption><SelectOption value="female">Женский</SelectOption></Select></Field>
@@ -625,7 +642,7 @@ function AthleteDetails({ student, onSave, alwaysExpanded = false, compact = fal
         <ActionButton icon="check" onPointerDown={keepFieldFocus} onClick={save}>Сохранить данные</ActionButton>
         <ActionButton variant="secondary" onPointerDown={keepFieldFocus} onClick={cancelEdit}>Отмена</ActionButton>
       </Box> : <>{!alwaysExpanded && <Button className="details-edit-button" type="button" onClick={startEdit}><Icon name="edit" /> Редактировать данные</Button>}<DefinitionList className="athlete-summary">
-        <Box><DefinitionTerm>Рост</DefinitionTerm><DefinitionValue>{student.height ? `${student.height} см` : 'Не указан'}</DefinitionValue></Box>
+        <Box><DefinitionTerm>Рост</DefinitionTerm><DefinitionValue>{student.height ? `${student.height.toLocaleString('ru-RU')} см` : 'Не указан'}</DefinitionValue></Box>
         <Box><DefinitionTerm>Вес</DefinitionTerm><DefinitionValue>{student.weight ? `${student.weight} кг` : 'Не указан'}</DefinitionValue></Box>
         <Box><DefinitionTerm>Пол</DefinitionTerm><DefinitionValue>{genderLabel}</DefinitionValue></Box>
         <Box><DefinitionTerm>Телефон</DefinitionTerm><DefinitionValue>{student.phone || 'Не указан'}</DefinitionValue></Box>
@@ -635,7 +652,7 @@ function AthleteDetails({ student, onSave, alwaysExpanded = false, compact = fal
   );
 }
 
-function ProfileSettings({ details, summary, accountMode, account, theme, onToggleTheme, onSwitchRole, onReset, onSignOut, onOpenDesignKit, onOpenExerciseLibrary, onConnectTelegram, onLoadTelegramConnection }: { details?: ReactNode; summary?: ReactNode; accountMode: boolean; account: { displayName: string; role: 'trainer' | 'student'; email: string }; theme: AppTheme; onToggleTheme: () => void; onSwitchRole?: () => void; onReset: () => void; onSignOut?: () => Promise<void>; onOpenDesignKit?: () => void; onOpenExerciseLibrary?: () => void; onConnectTelegram?: () => Promise<void>; onLoadTelegramConnection?: () => Promise<TelegramConnection> }) {
+function ProfileSettings({ details, summary, accountMode, account, theme, followsSystem, onToggleTheme, onSwitchRole, onReset, onSignOut, onOpenDesignKit, onOpenExerciseLibrary, onConnectTelegram, onLoadTelegramConnection }: { details?: ReactNode; summary?: ReactNode; accountMode: boolean; account: { displayName: string; role: 'trainer' | 'student'; email: string }; theme: AppTheme; followsSystem: boolean; onToggleTheme: (system?: boolean) => void; onSwitchRole?: () => void; onReset: () => void; onSignOut?: () => Promise<void>; onOpenDesignKit?: () => void; onOpenExerciseLibrary?: () => void; onConnectTelegram?: () => Promise<void>; onLoadTelegramConnection?: () => Promise<TelegramConnection> }) {
   const [resetConfirmationOpen, setResetConfirmationOpen] = useState(false);
   const [signOutConfirmation, setSignOutConfirmation] = useState(false);
   const [signOutBusy, setSignOutBusy] = useState(false);
@@ -701,11 +718,12 @@ function ProfileSettings({ details, summary, accountMode, account, theme, onTogg
     <Section className="profile-settings section-block" aria-label="Настройки профиля">
       <SectionHeading title="Настройки" />
       <Box className="settings-actions">
-        <ActionButton variant="secondary" icon={theme === 'dark' ? 'sun' : 'moon'} onClick={onToggleTheme}>{theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'}</ActionButton>
+        <ActionButton variant="secondary" icon={theme === 'dark' ? 'sun' : 'moon'} onClick={() => onToggleTheme()}>{theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'}</ActionButton>
+        <ActionButton variant="secondary" aria-pressed={followsSystem} onClick={() => onToggleTheme(true)}>Системная тема</ActionButton>
         {onSwitchRole && <ActionButton variant="secondary" icon="change" onClick={onSwitchRole}>Переключиться в роль {account.role === 'trainer' ? 'ученика' : 'тренера'}</ActionButton>}
         {onOpenExerciseLibrary && <ActionButton variant="secondary" icon="workout" onClick={onOpenExerciseLibrary}>Библиотека упражнений</ActionButton>}
-        {onOpenDesignKit && <ActionButton variant="secondary" icon="workout" onClick={onOpenDesignKit}>Открыть дизайн-кит</ActionButton>}
-        <ActionButton variant="secondary" icon="history" onClick={downloadActivityLog}>Скачать логи</ActionButton>
+        {onOpenDesignKit && <ActionButton variant="secondary" icon="grid" onClick={onOpenDesignKit}>Открыть дизайн-кит</ActionButton>}
+        <ActionButton variant="secondary" icon="download" onClick={downloadActivityLog}>Скачать логи</ActionButton>
         {signOutError && <FormError>{signOutError}</FormError>}
         {accountMode && onSignOut ? <ActionButton variant="danger" disabled={signOutBusy} onClick={() => setSignOutConfirmation(true)}>{signOutBusy ? 'Выходим…' : 'Выйти из аккаунта'}</ActionButton> : <Button className="reset-button" type="button" onClick={() => setResetConfirmationOpen(true)}><Icon name="trash" /> Сбросить демо-данные</Button>}
       </Box>

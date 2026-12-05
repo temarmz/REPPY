@@ -28,7 +28,7 @@ struct SessionResultScreen: View {
                 ReppySessionSummary(session: session, results: results)
                 if session.auto_completed == true { ReppyCaption(text: "Тренировка завершена автоматически.") }
                 let charged = store.data.isSessionCharged(sessionID)
-                if store.isTrainer, charged || session.charge_status == "waived" {
+                if store.isTrainer, session.completed_at != nil {
                     ReppyChargeSummary(charged: charged)
                     ReppyButton(title: charged ? "Сделать бесплатной" : "Списать занятие", icon: "checkmark", disabled: store.busy) {
                         Task { await store.run { try await store.setSessionCharge(session, charged: !charged) } }

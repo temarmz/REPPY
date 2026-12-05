@@ -6,6 +6,7 @@ export type IconName =
   | 'user'
   | 'workout'
   | 'calendar'
+  | 'grid' | 'download' | 'chart'
   | 'history'
   | 'notes'
   | 'list-bullet'
@@ -38,6 +39,9 @@ const iconFiles: Record<IconName, string> = {
   user: 'icon-user.svg',
   workout: 'icon-dumbbell-reppy.svg',
   calendar: 'icon-calendar-reppy.svg',
+  grid: 'icon-grid.svg',
+  download: 'icon-download.svg',
+  chart: 'icon-chart.svg',
   history: 'icon-history.svg',
   notes: 'icon-notes.svg',
   'list-bullet': 'icon-list-bullet.svg',

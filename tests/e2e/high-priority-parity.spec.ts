@@ -84,6 +84,10 @@ for (const role of ['trainer', 'student'] as const) for (const theme of ['light'
     const feedback = page.getByRole('dialog');
     await feedback.getByRole('combobox').selectOption('');
     await feedback.getByLabel('Комментарий о тренировке').fill('Комментарий без оценки');
+    await page.reload();
+    await page.getByRole('button', { name: 'Изменить отзыв', exact: true }).click();
+    await expect(feedback.getByLabel('Комментарий о тренировке')).toHaveValue('Комментарий без оценки');
+    await expect(feedback.getByRole('combobox')).toHaveValue('');
     await feedback.getByRole('button', { name: 'Сохранить отзыв', exact: true }).click();
     await expect(page.locator('.session-feedback')).toContainText('Комментарий без оценки');
     await expect(page.locator('.session-feedback strong')).toHaveCount(0);

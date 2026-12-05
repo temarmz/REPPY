@@ -6,7 +6,7 @@ import ModalFrame from './ui/modal-frame';
 import { ActionButton, Button, Input, Select, TextField } from './ui/controls';
 import { Field } from './ui/patterns';
 import { loadExercisePickerDraft, saveUiDraft } from './ui-persistence';
-import { exerciseDefinitionError } from './exercise-definition-validation';
+import { exerciseDefinitionIssue } from './exercise-definition-validation';
 import ExerciseModes, { type ExerciseModePatch } from './ui/exercise-modes';
 
 export type ExercisePickerChoice = {
@@ -95,8 +95,11 @@ export function ExercisePicker({
   const availableExercises = [...customExercises, ...exerciseLibrary];
   const editingExercise = onUpdateCustom && customExercises.find((exercise) => exercise.id === editingExerciseId);
   const showCustomBuilder = Boolean(editingExercise || (onCreateCustom && creatingCustom));
-  const customError = exerciseDefinitionError({ id: editingExercise ? editingExercise.id : undefined, name: customName, equipment: customEquipment, muscleGroups: customMuscleGroups }, availableExercises);
+  const issue = exerciseDefinitionIssue({ id: editingExercise ? editingExercise.id : undefined, name: customName, equipment: customEquipment, muscleGroups: customMuscleGroups }, availableExercises);
   const nameInput = useRef<HTMLInputElement>(null);
+  const customError = issue?.message;
+  const invalidName = Boolean(newName && issue?.field === 'name');
+  const invalidEquipment = issue?.field === 'equipment';
   const pickerSearch = useRef<HTMLInputElement>(null);
   const createButton = useRef<HTMLButtonElement>(null);
   const previousBuilder = useRef(showCustomBuilder);
@@ -169,8 +172,12 @@ export function ExercisePicker({
   };
   const title = showCustomBuilder ? (editingExercise ? 'Редактирование упражнения' : 'Новое упражнение') : (singleChoice ? 'Заменить упражнение' : 'Добавить упражнения');
   const content = showCustomBuilder ? <Form className="custom-exercise-builder" onSubmit={(event) => { event.preventDefault(); saveCustomExercise(); }}>
-        <Box><TextField ref={nameInput} data-modal-initial-focus id="custom-exercise-name" label="Название упражнения" placeholder="Например, тяга полотенца" value={newName} onChange={(event) => setNewName(event.target.value)} /></Box>
-        <Box><TextField id="custom-exercise-equipment" label="Оборудование" placeholder="Например, гантели" value={customEquipment} onChange={(event) => setCustomEquipment(event.target.value)} /></Box>
+        <Box><TextField ref={nameInput} data-modal-initial-focus id="custom-exercise-name" aria-invalid={invalidName} aria-describedby={invalidName ? 'custom-name-hint custom-name-error' : 'custom-name-hint'} label="Название упражнения" placeholder="Например, тяга полотенца" value={newName} onChange={(event) => setNewName(event.target.value)} /><Small id="custom-name-hint">От 2 до 160 символов</Small>
+          {invalidName && <Small id="custom-name-error" className="custom-exercise-hint" role="status">{customError}</Small>}
+        </Box>
+        <Box><TextField id="custom-exercise-equipment" aria-invalid={invalidEquipment} aria-describedby={invalidEquipment ? 'custom-equipment-error' : undefined} label="Оборудование" placeholder="Например, гантели" value={customEquipment} onChange={(event) => setCustomEquipment(event.target.value)} />
+          {invalidEquipment && <Small id="custom-equipment-error" className="custom-exercise-hint" role="status">{customError}</Small>}
+        </Box>
         <Fieldset className="custom-muscle-field" aria-label="Группы мышц упражнения">
           <Legend>Мышечные группы</Legend>
           <Box className="custom-muscle-groups">
@@ -178,7 +185,7 @@ export function ExercisePicker({
           </Box>
         </Fieldset>
         <ExerciseModes loadMode={customLoadMode} measureType={customMeasureType} onChange={(patch) => { if (patch.loadMode) setCustomLoadMode(patch.loadMode); if (patch.measureType) setCustomMeasureType(patch.measureType); }} />
-        {customError && <Small className="custom-exercise-hint" role="status">{customError}</Small>}
+        {issue?.field === 'muscleGroups' && <Small className="custom-exercise-hint" role="status">{customError}</Small>}
         <ActionButton type="submit" disabled={Boolean(customError)}>{editingExercise ? 'Сохранить изменения' : library ? 'Сохранить упражнение' : 'Сохранить и добавить'}</ActionButton>
         <ActionButton variant="secondary" onClick={resetCustomForm}>{library ? 'К библиотеке' : 'К выбору упражнений'}</ActionButton>
       </Form> : <>

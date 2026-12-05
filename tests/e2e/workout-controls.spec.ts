@@ -34,10 +34,13 @@ for (const theme of ['dark', 'light']) for (const width of [360, 390, 1280]) {
     await page.getByRole('button', { name: 'Готово', exact: true }).click();
     const saved = data.sessions.find(session => session.completedAt)!;
     await page.goto(`/#/trainer/sessions/${saved.id}`);
-    const feedback = page.locator('.section-actions');
+    const feedback = page.locator('.section-actions').filter({ has: page.getByRole('button', { name: /Изменить отзыв|Как прошла тренировка/ }) });
+    const remove = page.getByRole('button', { name: 'Удалить тренировку', exact: true });
     const exercises = page.locator('.result-exercises');
     const actions = page.locator('.session-result-actions');
     await expect(feedback).toBeVisible();
+    await expect(remove).toBeVisible();
+    expect((await remove.boundingBox())!.y).toBeGreaterThan((await exercises.boundingBox())!.y + (await exercises.boundingBox())!.height);
     expect((await actions.boundingBox())!.y - ((await feedback.boundingBox())!.y + (await feedback.boundingBox())!.height)).toBeGreaterThanOrEqual(20);
     expect((await exercises.boundingBox())!.y - ((await actions.boundingBox())!.y + (await actions.boundingBox())!.height)).toBeGreaterThanOrEqual(20);
   });

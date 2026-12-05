@@ -126,6 +126,7 @@ struct ReppyAgendaLink<Destination: View>: View {
     var completed = false
     var card = true
     var leadingIcon: String? = nil
+    var comment: String? = nil
     @ViewBuilder var destination: () -> Destination
     var body: some View {
         NavigationLink(destination: destination) {
@@ -135,6 +136,9 @@ struct ReppyAgendaLink<Destination: View>: View {
                 VStack(alignment: .leading, spacing: ReppyMetrics.space6) {
                     Text(title).reppyTypography(.heading)
                     Text(subtitle).reppyTypography(.caption).foregroundStyle(ReppyTheme.secondary)
+                    if let comment, !comment.isEmpty {
+                        Text(comment).reppyTypography(.caption).foregroundStyle(ReppyTheme.secondary).lineLimit(1)
+                    }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right").accessibilityHidden(true)
             }.foregroundStyle(ReppyTheme.text).padding(ReppyMetrics.space16).frame(minHeight: ReppyMetrics.control)

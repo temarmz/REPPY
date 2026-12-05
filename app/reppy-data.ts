@@ -129,6 +129,10 @@ export type DemoState = {
 export const TRAINER_ID = 'trainer-demo';
 export const TRAINER_NAME = 'Евгений Ч.';
 
+export function newestSessionFirst(a: WorkoutSession, b: WorkoutSession) {
+  return Date.parse(b.completedAt ?? '') - Date.parse(a.completedAt ?? '') || a.id.localeCompare(b.id);
+}
+
 export function dateKey(date = new Date()) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -766,13 +770,15 @@ export function updateSessionWorkout(session: WorkoutSession, workout: Workout):
           setNumber,
           actualReps: plan.targetReps,
           actualWeight: exercise.loadMode === 'bodyweight' ? 0 : plan.targetWeight,
-          completed: false,
+          completed: Boolean(session.completedAt) && plan.targetReps > 0,
         };
       }
+      const actualReps = existing.actualReps === previousPlan?.targetReps ? plan.targetReps : existing.actualReps;
       return {
         ...existing,
-        actualReps: existing.actualReps === previousPlan?.targetReps ? plan.targetReps : existing.actualReps,
-        actualWeight: existing.actualWeight === previousPlan?.targetWeight ? plan.targetWeight : existing.actualWeight,
+        completed: session.completedAt && actualReps !== existing.actualReps ? actualReps > 0 : existing.completed,
+        actualReps,
+        actualWeight: exercise.loadMode === 'bodyweight' ? 0 : existing.actualWeight === previousPlan?.targetWeight ? plan.targetWeight : existing.actualWeight,
       };
     });
   });

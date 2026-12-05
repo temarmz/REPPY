@@ -41,6 +41,8 @@ for (const theme of ['dark', 'light']) {
       await page.goto(`/#/trainer/sessions/${session.id}`);
       await page.getByRole('button', { name: 'Исправить результат', exact: true }).click();
       await page.getByLabel('Название тренировки').fill('Исправленная история');
+      await page.reload();
+      await expect(page.getByLabel('Название тренировки')).toHaveValue('Исправленная история');
       const weight = page.locator('.active-exercise-card:visible').first().getByLabel('КГ').first();
       await weight.fill('42.5'); await weight.blur();
       await page.getByRole('button', { name: 'Сохранить исправления', exact: true }).click();

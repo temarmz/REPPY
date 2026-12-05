@@ -24,7 +24,6 @@ struct ScreenAuditHost: View {
         let requestedID = arguments.firstIndex(of: "--audit-assignment-id").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         return store.data.assignments.first { $0.id == (requestedID ?? "assignment-artem-push-today") }
     }
-    private var result: WorkoutSession? { store.data.sessions.first }
     private var modalRoutes: Set<String> { ["student-form", "instruction", "instruction-editor", "reorder", "structure", "exercise-picker"] }
     var body: some View {
         TabView(selection: $tab) {
@@ -40,6 +39,10 @@ struct ScreenAuditHost: View {
         .task {
             guard !ready else { return }; ready = true
             if ProcessInfo.processInfo.arguments.contains("--audit-large-progress") { store.data = largeProgressHistory() }
+            // Corrections can reorder sessions. Keep showing the originally opened result.
+            if route == "result" || route == "feedback" {
+                sessionID = store.data.sessions.first(where: { $0.completed_at != nil })?.id ?? ""
+            }
             await notes.start(store: store)
             if ["active", "structure", "finish"].contains(route), let assignment {
                 do { sessionID = try await store.startSession(assignment) } catch { store.present(error) }
@@ -109,7 +112,7 @@ struct ScreenAuditHost: View {
         case "new-editor": AssignmentEditorScreen(relationshipID: relationship?.id)
         case "assignment", "reschedule": if let assignment { AssignmentScreen(assignmentID: assignment.id) }
         case "history", "empty-history": HistoryScreen(relationshipID: store.isTrainer ? relationship?.id : nil, back: true)
-        case "result", "feedback": if let result { SessionResultScreen(sessionID: result.id) }
+        case "result", "feedback": if !sessionID.isEmpty { SessionResultScreen(sessionID: sessionID) }
         case "progress", "empty-progress": ProgressScreen(relationshipID: relationship?.id)
         case "progress-detail": ProgressScreen(relationshipID: relationship?.id, exerciseKey: relationship.flatMap { store.progressGroups(relationshipIDs: [$0.id]).first?.id })
         case "ledger": if let relationship { SubscriptionHistoryScreen(relationshipID: relationship.id) }

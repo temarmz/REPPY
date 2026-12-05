@@ -66,7 +66,10 @@ export function InviteStudent({
 
   const create = async () => {
     const clean = name.trim();
-    if (!clean) return;
+    if (Array.from(clean).length < 2 || Array.from(clean).length > 120) {
+      setError('Укажи имя длиной от 2 до 120 символов.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -101,7 +104,7 @@ export function InviteStudent({
       {!created ? (
         <Section className="form-card">
           <TextField id="student-name" label="Имя ученика" value={name} onChange={(event) => setName(event.target.value)} placeholder="Например, Сергей" autoFocus />
-          <Paragraph className="field-hint">{existing ? 'Новая ссылка заменит предыдущую. Отправь её ученику — она подойдёт и для существующего аккаунта REPPY.' : 'Мы добавим ученика в список со статусом «Ожидает приглашения».'}</Paragraph>
+          <Paragraph className="field-hint">{existing ? 'Новая ссылка заменит предыдущую. Отправь её ученику — она подойдёт и для существующего аккаунта REPPY.' : 'Мы добавим ученика в список со статусом «Ожидает подключения».'}</Paragraph>
           {error && <FormError>{error}</FormError>}
           <ActionButton icon="arrow-right" disabled={busy || !name.trim()} onClick={() => void create()}>{busy ? 'Создаём…' : 'Продолжить'}</ActionButton>
         </Section>
@@ -142,7 +145,10 @@ export function StudentWorkoutHistory({
       if (aCompleted !== bCompleted) return aCompleted ? -1 : 1;
       return assignmentSortValue(b).localeCompare(assignmentSortValue(a));
     });
-  const visibleAssignments = showAllHistory ? previousAssignments : previousAssignments.slice(0, 8);
+  const [search, setSearch] = useState('');
+  const visibleAssignments = search.trim()
+    ? previousAssignments.filter(item => workoutForRepeat(data, item)?.name.toLowerCase().includes(search.trim().toLowerCase()))
+    : showAllHistory ? previousAssignments : previousAssignments.slice(0, 8);
 
   return (
     <Page className="content-page workout-picker-page schedule-workout-picker-page">
@@ -150,6 +156,8 @@ export function StudentWorkoutHistory({
       <Button className="list-primary-action" type="button" onClick={() => go(`${routeBase}/new`)}><Icon name="plus" /> {COPY.createWorkout}</Button>
       {previousAssignments.length ? (
         <>
+        <TextField id="repeat-search" label="Поиск по названию" type="search" value={search} onChange={event => setSearch(event.target.value)} />
+        {!visibleAssignments.length && <Paragraph>Ничего не найдено</Paragraph>}
         <Section className="workout-history-list schedule-history-list" aria-label={`Ранее назначенные тренировки ${student.name}`}>
           {visibleAssignments.map((assignment) => {
             const workout = workoutForRepeat(data, assignment);
@@ -166,7 +174,7 @@ export function StudentWorkoutHistory({
             );
           })}
         </Section>
-        {previousAssignments.length > 8 && <ActionButton variant="secondary" className="history-show-more" onClick={() => setShowAllHistory((current) => !current)}>{showAllHistory ? 'Показать последние' : `Показать ещё ${previousAssignments.length - 8}`}</ActionButton>}
+        {!search.trim() && previousAssignments.length > 8 && <ActionButton variant="secondary" className="history-show-more" onClick={() => setShowAllHistory((current) => !current)}>{showAllHistory ? 'Показать последние' : `Показать ещё ${previousAssignments.length - 8}`}</ActionButton>}
         </>
       ) : <EmptyState icon="history" title="Предыдущих тренировок нет" text="Создай первую тренировку для этого ученика — позже её можно будет повторять на новые даты." />}
     </Page>

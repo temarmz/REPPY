@@ -1,10 +1,10 @@
 import { ListRow, Badge } from './ui/patterns';
 import { SectionHeading } from './ui/patterns';
 import { Time, Inline, Strong, Small, Page, Section, Box, Heading, Header, Paragraph, Card, Bold, Italic } from './ui/elements';
-import { Button, Switch } from './ui/controls';
+import { Input, Button, Switch } from './ui/controls';
 import { useState } from 'react';
 import {
-  dateKey,
+  newestSessionFirst, dateKey,
   findAssignmentWorkout,
   findSessionWorkout,
   type Assignment,
@@ -83,7 +83,7 @@ export function TrainerHome({ data }: { data: DemoState }) {
         <Box className="connected-list">{pendingRequests.map((assignment) => {
           const student = findStudent(data, assignment.studentId);
           const request = assignment.rescheduleRequest;
-          return <ListRow className="reschedule-notification-row" key={assignment.id} type="button" onClick={() => go(`/trainer/assignments/${assignment.id}`)}><Inline><Icon name="calendar" /></Inline><Box><Strong>{student?.name}</Strong><Small>{request ? `${formatScheduleDay(request.scheduledFor)} · ${request.scheduledTime}` : ''}</Small></Box><Icon name="chevron-right" /></ListRow>;
+          return <ListRow className="reschedule-notification-row" key={assignment.id} type="button" onClick={() => go(`/trainer/assignments/${assignment.id}`)}><Inline><Icon name="calendar" /></Inline><Box><Strong>{student?.name}</Strong><Small>{assignment.workoutSnapshot.name} · {request ? `${formatScheduleDay(request.scheduledFor)} · ${request.scheduledTime}` : ''}</Small></Box><Icon name="chevron-right" /></ListRow>;
         })}</Box>
       </Section>}
 
@@ -137,19 +137,22 @@ export function TrainerHome({ data }: { data: DemoState }) {
 }
 
 export function ClientsList({ data }: { data: DemoState }) {
+  const [search, setSearch] = useState('');
+  const students = data.students.filter(student => data.students.length < 9 || student.name.toLowerCase().includes(search.trim().toLowerCase()));
   return (
     <Page className="content-page">
+      {data.students.length >= 9 && <Input type="search" aria-label="Поиск учеников" placeholder="Имя ученика" value={search} onChange={event => setSearch(event.target.value)} />}
       {data.students.length > 0 && <Button className="list-primary-action" type="button" onClick={() => go('/trainer/clients/invite')}><Icon name="plus" /> Пригласить ученика</Button>}
       <Section className="client-grid">
-        {data.students.length ? data.students.map((student) => {
+        {data.students.length && !students.length ? <Paragraph>Ничего не найдено</Paragraph> : students.length ? students.map((student) => {
           const subscriptionEntries = subscriptionEntriesFor(data.subscriptionEntries, student.id);
           const balance = subscriptionBalance(data.subscriptionEntries, student.id);
           const assigned = data.assignments
             .filter((item) => item.studentId === student.id && item.status === 'assigned')
             .sort((a, b) => assignmentSortValue(a).localeCompare(assignmentSortValue(b)))[0];
-          const recent = [...data.sessions].reverse().find((item) => item.studentId === student.id && item.completedAt);
+          const recent = data.sessions.filter(item => item.studentId === student.id && item.completedAt).sort(newestSessionFirst)[0];
           const status = student.status === 'invited'
-            ? 'Ожидает приглашения'
+            ? 'Ожидает подключения'
             : assigned
               ? `${assignmentScheduleLabel(assigned)} · ${findAssignmentWorkout(data, assigned)?.name}`
               : recent

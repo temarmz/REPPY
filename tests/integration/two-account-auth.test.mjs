@@ -406,6 +406,36 @@ test('trainer invitation, student registration and workout lifecycle obey RLS', 
     assert.deepEqual(assertSuccess(await trainer.from(table).select('*').eq('id', remoteId).single(), `protected ${table} update`), concurrentUpdate);
   }
 
+  await t.test('two independent trainer sessions reject stale payments and recover after reload', async () => {
+    const secondTrainer = await signIn(trainerEmail);
+    const profile = { id: trainerUser.id, role: 'trainer' };
+    const first = createSupabaseRepository(trainer, profile);
+    const second = createSupabaseRepository(secondTrainer, profile);
+    const id = crypto.randomUUID();
+    assertSuccess(await trainer.from('subscription_entries').insert({
+      id, relationship_id: invitation.relationshipId, kind: 'payment', lesson_delta: 2,
+      amount_rub: 0, payment_method: 'cash', occurred_at: '2026-11-28T22:30:00Z',
+    }), 'seed a payment shared across devices');
+    const read = state => state.subscriptionEntries.find(entry => entry.id === id);
+    const update = (repository, state, patch) => repository.execute({
+      type: 'subscription.payment.update', expectedRevision: read(state).revision, entry: { ...read(state), ...patch },
+    }, state);
+    const [a, b] = await Promise.all([first.load(), second.load()]);
+    assert.equal(read(a).revision, read(b).revision);
+    await update(first, a, { lessonDelta: 4, amountRub: 99.5 });
+    await assert.rejects(update(second, b, { comment: 'Устаревшая версия' }), { code: 'REPPY_CONFLICT' });
+    const fresh = await second.load();
+    assert.equal(read(fresh).lessonDelta, 4);
+    assert.equal(read(fresh).amountRub, 99.5);
+    assert.notEqual(read(fresh).comment, 'Устаревшая версия');
+    await update(second, fresh, { comment: 'После обновления' });
+    const saved = read(await first.load());
+    assert.equal(saved.comment, 'После обновления');
+    assert.equal(saved.lessonDelta, 4);
+    assert.equal(saved.amountRub, 99.5);
+    assert.equal(Date.parse(saved.occurredAt), Date.parse('2026-11-28T22:30:00Z'));
+  });
+
   for (const scenario of ['committed', 'uncommitted', 'concurrent-edit', 'account-changed', 'related-student']) {
     const paymentId = crypto.randomUUID();
     assertSuccess(await trainer.from('subscription_entries').insert({ id: paymentId, relationship_id: invitation.relationshipId,

@@ -18,13 +18,13 @@ struct StudentsScreen: View {
         }.refreshable { await store.reload() }
     }
     private func status(_ relationship: Relationship) -> String {
-        if relationship.status == "invited" { return "Ожидает приглашения" }
+        if relationship.status == "invited" { return "Ожидает подключения" }
         let assignments = store.data.assignments.filter { $0.relationship_id == relationship.id }
-        if let next = assignments.filter({ $0.status == "assigned" }).sorted(by: { $0.scheduled_for + ($0.scheduled_time ?? "") < $1.scheduled_for + ($1.scheduled_time ?? "") }).first {
+        if let next = assignments.filter({ $0.status == "assigned" }).sorted(by: { ($0.scheduled_for, $0.scheduled_time ?? "24:00", $0.id) < ($1.scheduled_for, $1.scheduled_time ?? "24:00", $1.id) }).first {
             return "\(next.scheduleLabel) · \(next.workout_snapshot.name)"
         }
         let ids = Set(assignments.map(\.id))
-        if let recent = store.data.sessions.filter({ ids.contains($0.assignment_id) && $0.completed_at != nil }).sorted(by: { ($0.completed_at ?? "") > ($1.completed_at ?? "") }).first { return "Завершил · \(recent.workout_snapshot.name)" }
+        if let recent = store.data.sessions.filter({ ids.contains($0.assignment_id) && $0.completed_at != nil }).sorted(by: { WorkoutSession.newestFirst($0, $1) }).first { return "Завершил · \(recent.workout_snapshot.name)" }
         return "Нет назначений"
     }
 }
@@ -48,7 +48,7 @@ struct StudentScreen: View {
                 if relationship.status == "active" {
                 ReppyHeading(text: "Предстоящие тренировки")
                 ReppyLink(title: "Назначить тренировку", icon: "plus", kind: .primary) { StudentAssignmentPickerScreen(relationshipID: relationship.id) }
-                let planned = store.data.assignments.filter { $0.relationship_id == relationship.id && $0.status == "assigned" }.sorted { $0.scheduled_for + ($0.scheduled_time ?? "") < $1.scheduled_for + ($1.scheduled_time ?? "") }
+                let planned = store.data.assignments.filter { $0.relationship_id == relationship.id && $0.status == "assigned" }.sorted { ($0.scheduled_for, $0.scheduled_time ?? "24:00", $0.id) < ($1.scheduled_for, $1.scheduled_time ?? "24:00", $1.id) }
                 if planned.isEmpty { ReppyEmpty(title: "Пока пусто", message: "Назначь тренировку прямо из профиля ученика и подстрой план под него.", icon: "calendar") }
                 ForEach(planned) { assignment in
                     ReppyAgendaLink(title: assignment.workout_snapshot.name, subtitle: assignment.scheduleLabel) { AssignmentScreen(assignmentID: assignment.id) }
@@ -56,10 +56,10 @@ struct StudentScreen: View {
                 BalanceCard(relationshipID: relationship.id)
                 ReppyHeading(text: "Последняя активность")
                 let assignmentIDs = Set(store.data.assignments.filter { $0.relationship_id == relationship.id }.map(\.id))
-                let recent = store.data.sessions.filter { assignmentIDs.contains($0.assignment_id) && $0.completed_at != nil }.sorted { ($0.completed_at ?? "") > ($1.completed_at ?? "") }
+                let recent = store.data.sessions.filter { assignmentIDs.contains($0.assignment_id) && $0.completed_at != nil }.sorted { WorkoutSession.newestFirst($0, $1) }
                 if recent.isEmpty { ReppyEmpty(title: "Ещё нет результатов", message: "Завершённые тренировки ученика появятся в этом блоке.") }
                 ForEach(Array(recent.prefix(3))) { session in
-                    ReppyAgendaLink(title: session.workout_snapshot.name, subtitle: ReppyDate.display(session.completed_at ?? ""), completed: true) { SessionResultScreen(sessionID: session.id) }
+                    ReppyAgendaLink(title: session.workout_snapshot.name, subtitle: ReppyDate.display(session.completed_at ?? "") + (session.mood.map { " · " + $0.title } ?? ""), completed: true) { SessionResultScreen(sessionID: session.id) }
                 }
                 ReppyLink(title: "История тренировок", icon: "clock.arrow.circlepath") { HistoryScreen(relationshipID: relationship.id, back: true) }
                 } else {
@@ -156,8 +156,8 @@ struct InviteStudentScreen: View {
               ReppyCard {
                 if existing == nil { ReppyField(title: "Имя ученика", text: $name) }
                 else { ReppyStudentContext(name: initialName) }
-                ReppyCaption(text: "Мы добавим ученика в список со статусом «Ожидает приглашения».")
-                    ReppyButton(title: store.busy ? "Создаём…" : "Продолжить", icon: "arrow.right", kind: .primary, disabled: store.busy || name.trimmingCharacters(in: .whitespacesAndNewlines).count < 2) {
+                ReppyCaption(text: "Мы добавим ученика в список со статусом «Ожидает подключения».")
+                    ReppyButton(title: store.busy ? "Создаём…" : "Продолжить", icon: "arrow.right", kind: .primary, disabled: store.busy || !(2...120).contains(name.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count)) {
                         Task { await store.run {
                             invitation = try await store.createInvitation(name: name, existing: existing)
                             try DraftStorage.remove(account: store.accountKey, key: draftKey)
