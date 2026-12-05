@@ -67,6 +67,7 @@ struct AssignmentEditorScreen: View {
     @State private var timeDate = Date()
     @State private var reorder = false
     private var draftKey: String { "assignment:\(original?.id ?? (repeatAssignment.map { "repeat:" + $0.id } ?? (relationshipID ?? "new")))" }
+    private var fixedRelationshipID: String? { original?.relationship_id ?? relationshipID }
     private var saveDisabled: Bool {
         draft.relationshipID.isEmpty || draft.workout.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.workout.exercises.isEmpty
     }
@@ -74,15 +75,17 @@ struct AssignmentEditorScreen: View {
         ReppyPage(back: true, title: "Тренировка") {
             ReppyCaption(text: original != nil ? "Изменить тренировку" : repeatAssignment != nil ? "Повторить тренировку" : "Создать тренировку")
             ReppyCard {
-                if let relationshipID, let relationship = store.data.relationships.first(where: { $0.id == relationshipID }), let student = store.data.students.first(where: { $0.id == relationship.student_id }) {
-                    ReppyStudentContext(name: student.name)
+                if let fixedRelationshipID {
+                    let relationship = store.data.relationships.first { $0.id == fixedRelationshipID }
+                    let name = store.data.students.first { $0.id == relationship?.student_id }?.name ?? "Ученик"
+                    ReppyStudentContext(name: name)
                 } else {
-                ReppyPicker(title: "Ученик", selection: $draft.relationshipID) {
-                    Text("Выбери ученика").tag("")
-                    ForEach(store.data.relationships.filter { $0.status == "active" }) { relationship in
-                        Text(store.data.students.first { $0.id == relationship.student_id }?.name ?? "Ученик").tag(relationship.id)
+                    ReppyPicker(title: "Ученик", selection: $draft.relationshipID) {
+                        Text("Выбери ученика").tag("")
+                        ForEach(store.data.relationships.filter { $0.status == "active" }) { relationship in
+                            Text(store.data.students.first { $0.id == relationship.student_id }?.name ?? "Ученик").tag(relationship.id)
+                        }
                     }
-                }
                 }
                 ReppyField(title: "Название тренировки", text: $draft.workout.name)
                 ReppyFormatPicker(selection: $draft.format)
@@ -95,7 +98,7 @@ struct AssignmentEditorScreen: View {
                 ExerciseEditorCard(exercise: $exercise, relationshipID: draft.relationshipID,
                     onDelete: { draft.workout.exercises.removeAll { $0.id == exercise.id } })
             }
-            ReppyButton(title: original == nil ? "Назначить" : "Сохранить", kind: .primary, disabled: saveDisabled || store.busy, action: save)
+            ReppyButton(title: original == nil ? "Назначить" : "Сохранить изменения", kind: .primary, disabled: saveDisabled || store.busy, action: save)
         }.toolbar {
             ReppyWorkoutToolbar(disabled: store.busy, reorder: draft.workout.exercises.count > 1 ? { reorder = true } : nil, add: { picker = true })
         }.reppyFormActions(showsSave: false, busy: store.busy, hasChanges: hasChanges, save: save, discard: {
@@ -131,9 +134,12 @@ struct AssignmentEditorScreen: View {
             draft.time = String((source.scheduled_time ?? "18:00").prefix(5)); draft.original = original
             if original != nil { draft.id = source.id }; draft.repeatedFrom = repeatAssignment?.id
         } else { draft.relationshipID = relationshipID ?? ""; draft.date = initialDate ?? Date() }
-        if let relationshipID { draft.relationshipID = relationshipID }
+        if let fixedRelationshipID { draft.relationshipID = fixedRelationshipID }
         initialDraft = draft
-        if let saved: AssignmentDraft = store.restoreDraft(key: draftKey) { draft = saved }
+        if let saved: AssignmentDraft = store.restoreDraft(key: draftKey) {
+            draft = saved
+            if let fixedRelationshipID { draft.relationshipID = fixedRelationshipID }
+        }
         let parts = draft.time.split(separator: ":").compactMap { Int($0) }
         if parts.count == 2 { timeDate = Calendar.current.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: Date()) ?? Date() }
     }

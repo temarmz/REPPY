@@ -1,6 +1,7 @@
 import ExerciseOrderEditor from './ui/exercise-order-editor';
 import { validateAssignedWorkout } from './workout-validation';
 import { SectionHeading } from './ui/patterns';
+import EmptyState from './ui/empty-state';
 import { Fieldset, Legend, Box, Paragraph, Page, Section, Inline, Strong, Heading, Time, Small } from './ui/elements';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -100,7 +101,6 @@ function WorkoutComposer({
   initialExercises,
   submitLabel,
   submitIcon,
-  submitClassName = 'plan-submit-button',
   disableSubmitUntilReady = true,
   dangerAction,
   customExercises,
@@ -127,7 +127,6 @@ function WorkoutComposer({
   initialExercises: WorkoutExercise[];
   submitLabel: string;
   submitIcon: IconName;
-  submitClassName?: string;
   disableSubmitUntilReady?: boolean;
   dangerAction?: WorkoutComposerDangerAction;
   customExercises: ExerciseDefinition[];
@@ -217,7 +216,7 @@ function WorkoutComposer({
       />
       {error && <FormError>{error}</FormError>}
       {dangerAction && <ActionButton variant="danger" icon="trash" className="plan-delete-button" onClick={() => setDangerOpen(true)}>{dangerAction.label}</ActionButton>}
-      <Box className="plan-submit-actions"><ActionButton icon={submitIcon} className={submitClassName} disabled={submitting || (disableSubmitUntilReady && !ready)} aria-busy={submitting} onClick={submit}>{submitting ? 'Выполняем…' : submitLabel}</ActionButton></Box>
+      <Box className="plan-submit-actions"><ActionButton icon={submitIcon} disabled={submitting || (disableSubmitUntilReady && !ready)} aria-busy={submitting} onClick={submit}>{submitting ? 'Выполняем…' : submitLabel}</ActionButton></Box>
       {dangerOpen && dangerAction && <ConfirmationModal
         title={dangerAction.title}
         text={dangerAction.text}
@@ -472,6 +471,7 @@ function WorkoutExerciseEditor({
       {intro}
       <Section className="workout-plan-editor">
         <ExerciseSectionHeader />
+        {exercises.length === 0 && <EmptyState icon="workout" title="Упражнения не добавлены" text="Добавь упражнения перед назначением. До назначения черновик виден только тебе." />}
         <Box className="active-exercise-list plan-exercise-list">
           {exercises.map((exercise, index) => (
             <PlanExerciseCard
@@ -631,7 +631,6 @@ export function EditAssignment({ data, assignment, onCreateCustomExercise, onUpd
       initialExercises={assignment.workoutSnapshot.exercises}
       submitLabel="Сохранить изменения"
       submitIcon="check"
-      submitClassName=""
       customExercises={data.customExercises}
       onCreateCustomExercise={onCreateCustomExercise}
       onUpdateCustomExercise={onUpdateCustomExercise}

@@ -17,7 +17,7 @@ struct ActiveWorkoutScreen: View {
     @State private var savedRevision = 0
     @State private var saving = false
     @State private var restoringRemote = false
-    @State private var status = "Все изменения сохранены"
+    @State private var status: ReppyWorkoutSaveStatus = .saved
     @State private var debounce: Task<Void, Never>?
     @State private var finish = false
     @State private var structure = false
@@ -45,8 +45,12 @@ struct ActiveWorkoutScreen: View {
                 if store.conflict {
                     ReppyButton(title: "Загрузить актуальную тренировку", icon: "arrow.clockwise", disabled: saving || store.busy) { confirmReload = true }
                 }
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    ReppyWorkoutOverview(elapsed: elapsed(from: value.session.started_at, now: context.date), status: status, saving: saving)
+                if editingHistory, let completedAt = value.session.completed_at.flatMap(ReppyDate.parse) {
+                    ReppyWorkoutOverview(elapsed: elapsed(from: value.session.started_at, now: completedAt), status: status)
+                } else {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        ReppyWorkoutOverview(elapsed: elapsed(from: value.session.started_at, now: context.date), status: status)
+                    }
                 }
                 ReppyHeading(text: "Упражнения")
                 ForEach(Array(value.workout.exercises.enumerated()), id: \.element.id) { index, exercise in
@@ -155,7 +159,7 @@ struct ActiveWorkoutScreen: View {
         let results = store.data.sessionResults(sessionID)
         draft = SessionDraft(session: session, workout: session.workout_snapshot, results: results)
         baseResults = results
-        status = "Все изменения сохранены"
+        status = .saved
         if session.completed_at != nil && !editingHistory { completed = true }
     }
     private func loadServerVersion() async {
@@ -168,7 +172,7 @@ struct ActiveWorkoutScreen: View {
         let results = store.data.sessionResults(sessionID)
         draft = SessionDraft(session: session, workout: session.workout_snapshot, results: results)
         baseResults = results
-        revision = 0; savedRevision = 0; status = "Все изменения сохранены"
+        revision = 0; savedRevision = 0; status = .saved
         do { try DraftStorage.remove(account: store.accountKey, key: draftKey) } catch { store.present(error) }
         if session.completed_at != nil && !editingHistory { completed = true }
     }
@@ -184,8 +188,8 @@ struct ActiveWorkoutScreen: View {
         baseResults = store.data.sessionResults(sessionID)
         if let restored: SessionDraft = store.restoreDraft(key: draftKey) {
             draft = restored; revision = 1; savedRevision = 0
-            if restored.session.revision != session.revision { store.present(APIError.conflict); status = "Нужна проверка изменений на другом устройстве" }
-            else { status = "Восстановлен несохранённый прогресс" }
+            if restored.session.revision != session.revision { store.present(APIError.conflict); status = .outdatedDraft }
+            else { status = .restored }
         } else { draft = SessionDraft(session: session, workout: session.workout_snapshot, results: store.data.sessionResults(sessionID)); reconcileResults() }
     }
     private func reconcileResults(previous: Workout? = nil) {
@@ -198,9 +202,9 @@ struct ActiveWorkoutScreen: View {
         guard let draft, (draft.session.completed_at == nil || editingHistory), !completed else { return }
         if let saved = store.data.sessions.first(where: { $0.id == sessionID }), draft.workout == saved.workout_snapshot,
            draft.results.sorted(by: { $0.id < $1.id }) == store.data.sessionResults(sessionID).sorted(by: { $0.id < $1.id }) {
-            savedRevision = revision; status = "Все изменения сохранены"; return
+            savedRevision = revision; status = .saved; return
         }
-        revision += 1; status = "Есть несохранённые изменения"
+        revision += 1; status = .pending
         do { try DraftStorage.save(draft, account: store.accountKey, key: draftKey) } catch { store.present(error) }
         debounce?.cancel()
         guard !editingHistory else { return }
@@ -208,8 +212,8 @@ struct ActiveWorkoutScreen: View {
     }
     private func flush() async {
         guard let value = draft, !saving, !restoringRemote, !store.busy, revision != savedRevision else { return }
-        guard !store.conflict else { status = "Конфликт изменений"; return }
-        saving = true; status = "Сохраняем…"; let version = revision
+        guard !store.conflict else { status = .conflict; return }
+        saving = true; status = .saving; let version = revision
         let success = await store.run { try await store.saveProgress(value.session, workout: value.workout, results: value.results, baseResults: baseResults) }
         saving = false
         if success, let session = store.data.sessions.first(where: { $0.id == sessionID }) {
@@ -219,7 +223,7 @@ struct ActiveWorkoutScreen: View {
                     base: ExecutionSnapshot(workout: value.workout, results: value.results),
                     local: ExecutionSnapshot(workout: current.workout, results: current.results),
                     remote: ExecutionSnapshot(workout: session.workout_snapshot, results: confirmed)) else {
-                    store.present(APIError.conflict); status = "Конфликт изменений"; return
+                    store.present(APIError.conflict); status = .conflict; return
                 }
                 draft?.workout = merged.workout; draft?.results = merged.results
             }
@@ -229,13 +233,13 @@ struct ActiveWorkoutScreen: View {
                 draft?.workout = session.workout_snapshot
                 draft?.results = store.data.sessionResults(sessionID)
                 baseResults = store.data.sessionResults(sessionID)
-                status = "Все изменения сохранены"
+                status = .saved
                 do { try DraftStorage.remove(account: store.accountKey, key: draftKey) } catch { store.present(error) }
             } else {
                 if let draft { do { try DraftStorage.save(draft, account: store.accountKey, key: draftKey) } catch { store.present(error) } }
                 await flush()
             }
-        } else { status = "Не сохранено · повтори сохранение" }
+        } else { status = .failed }
     }
     private func complete() async {
         if var value = draft {
