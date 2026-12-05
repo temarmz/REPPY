@@ -1,16 +1,29 @@
 import { Field } from './patterns';
 import { Box, Inline, Card, Header, Heading, Small, Footer, Section, Strong } from './elements';
-import { Button, Input, Textarea } from './controls';
+import { Button, IconButton, Input, Textarea } from './controls';
 import { useState, type ReactNode } from 'react';
 import ExerciseModes, { type ExerciseModePatch } from './exercise-modes';
 import { getExerciseSetPlans, type SetResult, type WorkoutExercise, type WorkoutSetPlan } from '../reppy-data';
 import Icon from './icon';
 
-export function ExerciseSectionHeader({ onReorder, onAdd }: { onReorder?: () => void; onAdd?: () => void }) {
-  return <Box className="form-section-heading"><Heading>Упражнения</Heading><Box className="exercise-section-actions">
-    {onReorder && <Button className="exercise-reorder-button" aria-label="Порядок упражнений" aria-haspopup="dialog" onClick={onReorder}><Icon name="grip" /></Button>}
-    {onAdd && <Button className="plan-exercise-add" type="button" onClick={onAdd} aria-label="Добавить упражнение" title="Добавить упражнение" aria-haspopup="dialog"><Icon name="plus" /></Button>}
-  </Box></Box>;
+export function WorkoutToolbar({ onBack, backLabel = 'Назад', onReorder, onAdd, disabled = false }: {
+  onBack?: () => void;
+  backLabel?: string;
+  onReorder?: () => void;
+  onAdd: () => void;
+  disabled?: boolean;
+}) {
+  return <Header className="workout-toolbar">
+    {onBack && <IconButton className="workout-toolbar-button" icon="chevron-left" label={backLabel} onClick={onBack} />}
+    <Box className="workout-toolbar-actions">
+      <IconButton className="workout-toolbar-button" icon="grip" label="Порядок упражнений" title="Порядок упражнений" aria-haspopup="dialog" disabled={disabled || !onReorder} onClick={onReorder} />
+      <IconButton className="workout-toolbar-button workout-toolbar-add" icon="plus" label="Добавить упражнение" title="Добавить упражнение" aria-haspopup="dialog" disabled={disabled} onClick={onAdd} />
+    </Box>
+  </Header>;
+}
+
+export function ExerciseSectionHeader() {
+  return <Box className="form-section-heading exercise-section-heading"><Heading>Упражнения</Heading></Box>;
 }
 
 function EditableNumberInput({ value, onChange, inputMode = 'numeric' }: { value: number; onChange: (value: number) => void; inputMode?: 'numeric' | 'decimal' }) {

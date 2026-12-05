@@ -40,7 +40,7 @@ export function observeWorkoutFieldFocus(target: Window, document: Document) {
     // The document-scrolled workout needs extra trailing space: without it the
     // last set cannot be scrolled above a keyboard that overlays the layout.
     document.documentElement.style.setProperty('--workout-keyboard-space', `${scrollsPage ? 0 : Math.max(0, target.innerHeight - (viewport?.height ?? target.innerHeight))}px`);
-    const header = field.closest('main')?.querySelector('.active-sticky-header');
+    const header = field.closest('main')?.querySelector('.workout-toolbar');
     if (header) top = Math.max(top, header.getBoundingClientRect().bottom);
     const navigation = document.querySelector<HTMLElement>('.bottom-nav');
     if (navigation && navigation.getClientRects().length && target.getComputedStyle(navigation).visibility !== 'hidden') bottom = Math.min(bottom, navigation.getBoundingClientRect().top);

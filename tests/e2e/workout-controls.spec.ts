@@ -10,7 +10,7 @@ for (const theme of ['dark', 'light']) for (const width of [360, 390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/#/trainer/workout/assignment-artem-push-today');
     await expect(page.getByRole('button', { name: 'Порядок упражнений', exact: true })).toHaveCount(1);
-    await expect(page.locator('[data-active-exercise] .exercise-reorder-button')).toHaveCount(0);
+    await expect(page.locator('[data-active-exercise]').getByRole('button', { name: 'Порядок упражнений', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Добавить упражнение', exact: true }).click();
     const picker = page.getByRole('dialog', { name: 'Добавить упражнения' });
     await picker.getByRole('button', { name: 'Добавить Планка', exact: true }).click();

@@ -35,6 +35,22 @@ jobs:
         run: npm run ios:check
       - name: Select iOS 26 SDK
         run: sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+      - name: Build simulator demo
+        if: matrix.suite == 'core-and-smoke'
+        run: |
+          xcodebuild build -project ios/REPPY.xcodeproj -scheme REPPY \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/SimulatorDemo \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- SWIFT_TREAT_WARNINGS_AS_ERRORS=YES \
+            REPPY_RELEASE=ios-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Package simulator demo
+        if: matrix.suite == 'core-and-smoke'
+        run: ditto -c -k --sequesterRsrc --keepParent ios/SimulatorDemo/Build/Products/Debug-iphonesimulator/REPPY.app ios/REPPY-simulator.zip
+      - name: Preserve simulator demo
+        if: matrix.suite == 'core-and-smoke'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-simulator-demo
+          path: ios/REPPY-simulator.zip
       - name: Test native domain
         if: matrix.suite == 'core-and-smoke'
         run: npm run ios:test
@@ -119,15 +135,6 @@ jobs:
           xcrun simctl shutdown "$REPPY_SIMULATOR"
           xcrun simctl bootstatus "$REPPY_SIMULATOR" -b
           run_tests "$@"
-      - name: Package simulator demo
-        if: matrix.suite == 'core-and-smoke'
-        run: ditto -c -k --sequesterRsrc --keepParent ios/DerivedData/Build/Products/Debug-iphonesimulator/REPPY.app ios/REPPY-simulator.zip
-      - name: Preserve simulator demo
-        if: matrix.suite == 'core-and-smoke'
-        uses: actions/upload-artifact@v7
-        with:
-          name: ios-simulator-demo
-          path: ios/REPPY-simulator.zip
       - name: Export test screenshots
         if: always()
         run: |

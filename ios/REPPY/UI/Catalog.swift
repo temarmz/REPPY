@@ -17,7 +17,7 @@ enum NativeComponentCatalog {
         ("ScheduleHeader", ReppyScheduleHeader<EmptyView>.self), ("ScheduleLink", ReppyScheduleLink<EmptyView>.self),
         ("SessionSummary", ReppySessionSummary.self), ("ResultExerciseCard", ReppyResultExerciseCard.self), ("SubscriptionEntry", ReppySubscriptionEntry.self),
         ("ExerciseHeader", ReppyExerciseHeader<EmptyView>.self), ("ExerciseModes", ReppyExerciseModes.self),
-        ("ExerciseSectionHeader", ReppyExerciseSectionHeader.self), ("Disclosure", ReppyDisclosure<EmptyView>.self),
+        ("WorkoutToolbar", ReppyWorkoutToolbar.self), ("Disclosure", ReppyDisclosure<EmptyView>.self),
         ("SetColumnLabels", SetColumnLabels.self),
         ("ActiveExerciseCard", ReppyActiveExerciseCard.self), ("WorkoutSaveState", ReppyWorkoutSaveState.self),
         ("AgendaLink", ReppyAgendaLink<EmptyView>.self), ("BalanceSummary", ReppyBalanceSummary.self),

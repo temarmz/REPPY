@@ -46,9 +46,9 @@ struct ActiveWorkoutScreen: View {
                     ReppyButton(title: "Загрузить актуальную тренировку", icon: "arrow.clockwise", disabled: saving || store.busy) { confirmReload = true }
                 }
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    ReppyWorkoutOverview(elapsed: elapsed(from: value.session.started_at, now: context.date), completed: value.results.filter(\.completed).count, total: value.results.count)
+                    ReppyWorkoutOverview(elapsed: elapsed(from: value.session.started_at, now: context.date), status: status, saving: saving)
                 }
-                ReppyExerciseSectionHeader(reorder: value.workout.exercises.count > 1 ? { reorder = true } : nil, add: nil)
+                ReppyHeading(text: "Упражнения")
                 ForEach(Array(value.workout.exercises.enumerated()), id: \.element.id) { index, exercise in
                     ReppyActiveExerciseCard(exercise: exercise, results: Binding(get: { draft?.results ?? [] }, set: { draft?.results = $0 }), number: index + 1,
                         onInstruction: { instruction = exercise },
@@ -68,10 +68,11 @@ struct ActiveWorkoutScreen: View {
                 }
             } else { ReppyEmpty(title: "Не удалось открыть тренировку", message: "Вернись к плану и обнови данные.") }
         }.toolbar {
-            ToolbarItem(placement: .principal) { ReppyWorkoutSaveState(status: status, saving: saving) }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { picker = true } label: { ReppyToolbarIcon(icon: "plus", primary: true) }.buttonStyle(.plain).disabled(saving || store.busy || draft == nil).accessibilityLabel("Добавить упражнение")
-            }
+            ReppyWorkoutToolbar(
+                disabled: saving || store.busy || draft == nil,
+                reorder: (draft?.workout.exercises.count ?? 0) > 1 ? { reorder = true } : nil,
+                add: { picker = true }
+            )
         }
             .onAppear { initialize() }
             .onChange(of: draft?.results) { _, _ in changed() }
@@ -267,13 +268,21 @@ struct ActiveStructureScreen: View {
     @State private var reorder = false
     var body: some View {
         ReppyPage(back: true, title: "План выполнения") {
-            ReppyExerciseSectionHeader(reorder: workout.exercises.count > 1 ? { reorder = true } : nil, add: { picker = true })
+            ReppyHeading(text: "Упражнения")
             ForEach($workout.exercises) { $exercise in
                 ExerciseEditorCard(exercise: $exercise, relationshipID: relationshipID, onDelete: {
                     if workout.exercises.count > 1 { workout.exercises.removeAll { $0.id == exercise.id } }
                 }, canDelete: workout.exercises.count > 1, measurementLocked: measurementLocked(exercise.id), isActive: true)
             }
-        }.reppyFormActions(saveTitle: "Готово", showsCancel: false, hasChanges: false, save: { dismiss() }, discard: {})
+            ReppyButton(title: "Готово", kind: .primary) { dismiss() }
+        }.toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .modifier(ReppySecondaryToolbarStyle())
+                    .accessibilityLabel("Закрыть")
+            }
+            ReppyWorkoutToolbar(reorder: workout.exercises.count > 1 ? { reorder = true } : nil, add: { picker = true })
+        }
         .sheet(isPresented: $reorder) { NavigationStack { ReppyExerciseOrderEditor(exercises: $workout.exercises) } }
         .sheet(isPresented: $picker) { NavigationStack { ExercisePickerScreen(exercises: $workout.exercises, keepLastExercise: true) } }
     }

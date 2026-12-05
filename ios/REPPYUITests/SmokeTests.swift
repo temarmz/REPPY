@@ -462,7 +462,10 @@ final class SmokeTests: XCTestCase {
             app.launch()
             let name = app.textFields["Название тренировки"]
             XCTAssertTrue(name.waitForExistence(timeout: 15)); name.tap(); name.typeText("Empty publication test")
-            let publish = app.navigationBars.buttons["Назначить"]
+            XCTAssertTrue(app.navigationBars.buttons["Добавить упражнение"].exists)
+            XCTAssertFalse(app.navigationBars.buttons["Изменить порядок упражнений"].isEnabled)
+            XCTAssertFalse(app.navigationBars.buttons["Назначить"].exists)
+            let publish = app.buttons["Назначить"]
             XCTAssertTrue(publish.exists); XCTAssertFalse(publish.isEnabled)
             let message = app.staticTexts["Добавь упражнения перед назначением. До назначения черновик виден только тебе."]
             XCTAssertTrue(message.exists)

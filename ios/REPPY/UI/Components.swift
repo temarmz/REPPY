@@ -456,6 +456,7 @@ struct ReppyFormActions: ViewModifier {
     var cancelTitle = "Отмена"
     var cancelIcon = true
     var showsCancel = true
+    var showsSave = true
     var disabled = false
     var busy = false
     var hasChanges = true
@@ -477,10 +478,12 @@ struct ReppyFormActions: ViewModifier {
                             .modifier(ReppySecondaryToolbarStyle()).disabled(busy).accessibilityIdentifier("form-cancel")
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(action: save) { Text(saveTitle).foregroundStyle(disabled || busy ? ReppyTheme.secondary : ReppyTheme.selectedText) }
-                        .accessibilityLabel(saveLabel ?? saveTitle).buttonStyle(.borderedProminent)
-                        .tint(disabled || busy ? ReppyTheme.button : ReppyTheme.lime).disabled(disabled || busy)
+                if showsSave {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(action: save) { Text(saveTitle).foregroundStyle(disabled || busy ? ReppyTheme.secondary : ReppyTheme.selectedText) }
+                            .accessibilityLabel(saveLabel ?? saveTitle).buttonStyle(.borderedProminent)
+                            .tint(disabled || busy ? ReppyTheme.button : ReppyTheme.lime).disabled(disabled || busy)
+                    }
                 }
             }
             .alert("Выйти из редактора?", isPresented: $confirmExit) {
@@ -491,8 +494,8 @@ struct ReppyFormActions: ViewModifier {
     }
 }
 extension View {
-    func reppyFormActions(saveTitle: String = "Сохранить", saveLabel: String? = nil, cancelTitle: String = "Отмена", cancelIcon: Bool = true, showsCancel: Bool = true, disabled: Bool = false, busy: Bool = false, hasChanges: Bool = true, allowsKeepDraft: Bool = true, save: @escaping () -> Void, discard: @escaping () -> Void) -> some View {
-        modifier(ReppyFormActions(saveTitle: saveTitle, saveLabel: saveLabel, cancelTitle: cancelTitle, cancelIcon: cancelIcon, showsCancel: showsCancel, disabled: disabled, busy: busy, hasChanges: hasChanges, allowsKeepDraft: allowsKeepDraft, save: save, discard: discard))
+    func reppyFormActions(saveTitle: String = "Сохранить", saveLabel: String? = nil, cancelTitle: String = "Отмена", cancelIcon: Bool = true, showsCancel: Bool = true, showsSave: Bool = true, disabled: Bool = false, busy: Bool = false, hasChanges: Bool = true, allowsKeepDraft: Bool = true, save: @escaping () -> Void, discard: @escaping () -> Void) -> some View {
+        modifier(ReppyFormActions(saveTitle: saveTitle, saveLabel: saveLabel, cancelTitle: cancelTitle, cancelIcon: cancelIcon, showsCancel: showsCancel, showsSave: showsSave, disabled: disabled, busy: busy, hasChanges: hasChanges, allowsKeepDraft: allowsKeepDraft, save: save, discard: discard))
     }
 }
 struct ReppyInvitationInput: View {
