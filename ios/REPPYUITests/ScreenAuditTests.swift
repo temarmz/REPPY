@@ -209,6 +209,26 @@ final class ScreenAuditTests: XCTestCase {
         }
     }
     override func setUpWithError() throws { continueAfterFailure = false }
+    @MainActor func testProgressRepetitionChartSelectsSession() {
+        for theme in ["light", "dark"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--demo-trainer", "-appearance", theme, "--audit-screen", "progress-detail"]
+            app.launch()
+            let chart = app.descendants(matching: .any)["progress-repetition-chart"].firstMatch
+            XCTAssertTrue(chart.waitForExistence(timeout: 10))
+            let date = app.staticTexts["progress-selected-date"]
+            let latest = date.label
+            capture(app, "progress-" + theme + "-latest")
+            chart.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5)).tap()
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", latest), object: date)
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
+            XCTAssertNotEqual(date.label, latest)
+            XCTAssertTrue(app.buttons["progress-next-session"].isEnabled)
+            capture(app, "progress-" + theme + "-selected")
+            app.terminate()
+        }
+    }
+
     @MainActor func testProgressLargeHistoryRemainsInteractive() {
         for (role, theme) in [("student", "dark"), ("trainer", "light")] {
             let app = XCUIApplication()

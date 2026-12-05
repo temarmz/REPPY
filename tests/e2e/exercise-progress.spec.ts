@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { createInitialState, createWorkoutSession } from '../../app/reppy-data';
+import { createInitialState, createWorkoutSession, type DemoState } from '../../app/reppy-data';
 
 async function seedProgress(page: Page, count = 3, route = '/trainer/clients/artem/progress') {
   const state = createInitialState();
@@ -44,6 +44,137 @@ test('ученик открывает свой прогресс с главно�
 });
 
 const progressSection = (page: Page) => page.getByRole('region', { name: /^(Прогресс по упражнениям|Последний прогресс)$/ });
+
+test('целые деления для повторов сохраняют дробные деления для веса и секунд', async ({ page }) => {
+  await seedProgress(page, 1);
+  await page.evaluate(() => {
+    const state: DemoState = JSON.parse(localStorage.getItem('reppy-demo-v0')!);
+    const [session] = state.sessions;
+    const [exercise] = session.workoutSnapshot.exercises;
+    const result = session.results[0];
+    result.actualReps = 10;
+    result.actualWeight = 80.5;
+    session.workoutSnapshot.exercises.push(
+      { ...exercise, id: 'bodyweight', exerciseId: 'push-up', name: 'Отжимания', loadMode: 'bodyweight' },
+      { ...exercise, id: 'duration', exerciseId: 'plank', name: 'Планка', loadMode: 'bodyweight', measureType: 'duration' },
+    );
+    session.results.push(
+      { ...result, exerciseId: 'bodyweight', actualWeight: 0 },
+      { ...result, exerciseId: 'duration', actualWeight: 0 },
+    );
+    localStorage.setItem('reppy-demo-v0', JSON.stringify(state));
+  });
+  await page.reload();
+
+  const ticks = (unit: string) => page.getByRole('group', { name: `График результатов · ${unit}`, exact: true }).locator('g > text');
+  await progressSection(page).getByRole('button', { name: /Жим лёжа/ }).click();
+  await expect(page.locator('.progress-point-marker')).toHaveCount(2);
+  await expect(ticks('кг')).toHaveText(['0', '44,5', '89']);
+  await expect(ticks('Повторы')).toHaveText(['0', '6', '12']);
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await progressSection(page).getByRole('button', { name: /Отжимания/ }).click();
+  await expect(ticks('Повторы')).toHaveText(['0', '6', '12']);
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await progressSection(page).getByRole('button', { name: /Планка/ }).click();
+  await expect(ticks('сек.')).toHaveText(['0', '5,5', '11']);
+});
+
+test('близкие занятия сохраняют общие маркеры, линию и выбор каждой точки', async ({ page, hasTouch }) => {
+  await seedProgress(page, 6);
+  await page.evaluate((dates) => {
+    const state: DemoState = JSON.parse(localStorage.getItem('reppy-demo-v0')!);
+    state.sessions.forEach((session, index) => { session.completedAt = dates[index]; });
+    localStorage.setItem('reppy-demo-v0', JSON.stringify(state));
+  }, [
+    '2026-01-31T12:00:00Z', '2026-01-31T00:00:00Z',
+    '2026-01-16T12:00:00Z', '2026-01-16T00:00:00Z',
+    '2026-01-01T12:00:00Z', '2026-01-01T00:00:00Z',
+  ]);
+  await page.reload();
+  await progressSection(page).getByRole('button', { name: /Жим лёжа/ }).click();
+
+  const panels = ['кг', 'Повторы'].map((unit) => page.getByRole('group', { name: `График результатов · ${unit}`, exact: true }));
+  const points = panels.map((panel) => panel.getByRole('button'));
+  const verifyMarkers = async (indices: number[]) => {
+    for (const [index, panel] of panels.entries()) {
+      await expect(points[index]).toHaveCount(6);
+      await expect.poll(() => points[index].evaluateAll((buttons) =>
+        buttons.flatMap((button, pointIndex) => button.querySelector('.progress-point-marker') ? [pointIndex] : []),
+      )).toEqual(indices);
+      const gaps = await panel.locator('.progress-point-marker').evaluateAll((markers) => {
+        const bounds = markers.map((marker) => marker.getBoundingClientRect());
+        return bounds.slice(1).map((mark, pointIndex) => mark.left - bounds[pointIndex].right);
+      });
+      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(4);
+    }
+  };
+  for (const width of [360, 390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await verifyMarkers([0, 2, 5]);
+  }
+  await page.setViewportSize({ width: 390, height: 900 });
+  await expect.poll(() => panels[0].evaluate(panel => (panel as SVGSVGElement).viewBox.baseVal.width)).toBeLessThan(390);
+  const lines = panels.map((panel) => panel.locator('polyline'));
+  const coordinates = await Promise.all(lines.map((line) => line.getAttribute('points')));
+  for (const line of coordinates) expect(line?.split(' ')).toHaveLength(6);
+
+  const oldest = points[1].first().locator('.progress-point-hitarea');
+  await oldest.scrollIntoViewIfNeeded();
+  const bounds = (await oldest.boundingBox())!;
+  const centerX = bounds.x + bounds.width / 2;
+  const centerY = bounds.y + bounds.height / 2;
+  if (hasTouch) await page.touchscreen.tap(centerX, centerY);
+  else await page.mouse.click(centerX, centerY);
+  for (const panelPoints of points) await expect(panelPoints.first()).toHaveAttribute('aria-pressed', 'true');
+
+  const hidden = points[0].nth(4);
+  await expect(hidden.locator('.progress-point-marker')).toHaveCount(0);
+  await hidden.press('Space');
+  await expect(hidden).toBeFocused();
+  await expect(hidden.locator('.progress-point-hitarea')).toHaveCSS('stroke-width', '3px');
+  for (const panelPoints of points) await expect(panelPoints.nth(4)).toHaveAttribute('aria-pressed', 'true');
+  await verifyMarkers([0, 2, 4]);
+  for (const [index, line] of lines.entries()) await expect(line).toHaveAttribute('points', coordinates[index]!);
+  await expect(page.locator('.progress-selected .progress-sets')).toContainText('77,5 кг');
+
+  await page.getByRole('button', { name: 'Следующее занятие' }).click();
+  await verifyMarkers([0, 2, 5]);
+  await page.getByRole('button', { name: 'Предыдущее занятие' }).click();
+  await verifyMarkers([0, 2, 4]);
+  await page.getByRole('button', { name: 'Открыть тренировку' }).click();
+  await expect(page).toHaveURL(/sessions\/progress-1$/);
+});
+
+test('занятия с одной датой и временем доступны по отдельности с клавиатуры и по стрелкам', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 844 });
+  await seedProgress(page, 3);
+  await page.evaluate(() => {
+    const state: DemoState = JSON.parse(localStorage.getItem('reppy-demo-v0')!);
+    for (const session of state.sessions) session.completedAt = state.sessions[0].completedAt;
+    localStorage.setItem('reppy-demo-v0', JSON.stringify(state));
+  });
+  await page.reload();
+  await progressSection(page).getByRole('button', { name: /Жим лёжа/ }).click();
+  const chart = page.locator('.progress-chart');
+  const points = chart.locator('svg').first().getByRole('button');
+  const check = async (index: number) => {
+    await expect(points.nth(index)).toHaveAttribute('aria-pressed', 'true');
+    await expect(chart.locator('.progress-point-marker')).toHaveCount(2);
+    await expect(chart.locator('.progress-sets')).toContainText(['80 кг', '77,5 кг', '75 кг'][index]);
+  };
+  for (const index of [0, 1, 2]) {
+    await points.nth(index).press('Enter');
+    await check(index);
+  }
+  for (const index of [1, 0]) {
+    await chart.getByRole('button', { name: 'Предыдущее занятие' }).click();
+    await check(index);
+  }
+  await chart.getByRole('button', { name: 'Следующее занятие' }).click();
+  await check(1);
+  await chart.getByRole('button', { name: 'Открыть тренировку' }).click();
+  await expect(page).toHaveURL(/sessions\/progress-1$/);
+});
 
 test('прогресс встроен внизу профиля, упражнение открывается одним нажатием', async ({ page }) => {
   await seedProgress(page, 25);
@@ -309,6 +440,30 @@ for (const [count, gains] of [[8, 0], [15, 4], [2, 0]]) {
   });
 }
 
+
+test('помесячная шкала разделяет соседние месяцы и сохраняет фактическое время', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 844 });
+  await seedProgress(page, 3);
+  await page.evaluate(() => {
+    const state: DemoState = JSON.parse(localStorage.getItem('reppy-demo-v0')!);
+    const dates = ['2026-12-05T10:20:00Z', '2026-11-30T18:45:00Z', '2026-01-28T12:00:00Z'];
+    state.sessions.forEach((session, index) => { session.completedAt = dates[index]; });
+    localStorage.setItem('reppy-demo-v0', JSON.stringify(state));
+  });
+  await page.reload();
+  await progressSection(page).getByRole('button', { name: /Жим лёжа/ }).click();
+  const chart = page.locator('.progress-chart');
+  const panels = chart.locator('svg[role="group"]');
+  await expect(panels).toHaveCount(2);
+  for (const panel of await panels.all()) {
+    await expect(panel.locator('.progress-point-marker')).toHaveCount(3);
+    const [jan, nov, dec] = await panel.locator('.progress-point-hitarea').evaluateAll(nodes => nodes.map(node => Number(node.getAttribute('cx'))));
+    expect((dec - nov) / (dec - jan)).toBeCloseTo(30 / 334, 5);
+    await expect(panel.getByRole('button').nth(1)).toHaveAccessibleName(/30\.11\.2026 · 21:45/);
+  }
+  await chart.getByRole('button', { name: 'Предыдущее занятие' }).click();
+  await expect(chart.locator('.progress-selected-date')).toHaveText('30.11.2026 · 21:45');
+});
 
 test('monthly progress shows the exact selected workout date and time', async ({ page }) => {
   await seedProgress(page, 27);

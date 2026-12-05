@@ -20,7 +20,7 @@ for (const theme of ['dark', 'light']) for (const width of [360, 390, 440]) {
    const box = (await nav.boundingBox())!;
    if (bottom !== undefined) expect(Math.abs(box.y + box.height - bottom)).toBeLessThan(1);
    bottom = box.y + box.height;
-   expect(956 - bottom).toBeLessThanOrEqual(4);
+   expect(956 - bottom).toBeCloseTo(12, 0);
   }
   const identity = page.getByRole('region', { name: 'Личные данные', exact: true });
   await expect(identity.locator('.account-details')).toBeVisible();
@@ -45,7 +45,7 @@ test('reduced motion отключает переходы, safe area сохран
  await page.goto('/'); await page.getByRole('button', { name: 'Попробовать REPPY' }).click();
  await page.evaluate(() => document.documentElement.style.setProperty('--app-safe-bottom', '34px'));
  const nav = page.locator('.bottom-nav');
- expect(await nav.evaluate((node) => parseFloat(getComputedStyle(node).marginBottom))).toBe(0);
+ expect(await nav.evaluate((node) => parseFloat(getComputedStyle(node).marginBottom))).toBe(34);
  expect(await page.locator('[data-route-active="true"] main').evaluate((main) => getComputedStyle(main).animationName)).toBe('none');
 });
 

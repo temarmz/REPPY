@@ -15,11 +15,11 @@ test('плавающее меню сохраняет боковые отступ
     await page.setViewportSize(size);
     await expect.poll(async () => {
       const box = await nav.boundingBox();
-      return Math.abs((box?.y ?? 0) + (box?.height ?? 0) - (size.height));
+      return Math.abs((box?.y ?? 0) + (box?.height ?? 0) - (size.height - 34));
     }).toBeLessThanOrEqual(1);
     await expect(nav).toHaveCSS('margin-left', '12px');
     await expect(nav).toHaveCSS('margin-right', '12px');
-    await expect(nav).toHaveCSS('margin-bottom', '0px');
+    await expect(nav).toHaveCSS('margin-bottom', '34px');
     await expect(nav).toHaveCSS('border-bottom-left-radius', '999px');
     await expect(nav).toHaveCSS('border-bottom-right-radius', '999px');
     await expect(nav.getByRole('button', { name: 'Главная' })).toHaveCSS('border-radius', '999px');
@@ -32,7 +32,7 @@ test('плавающее меню сохраняет боковые отступ
     await page.locator('.page-wrap').evaluate((element) => { element.scrollTop = element.scrollHeight; });
     await expect.poll(async () => {
       const box = await nav.boundingBox();
-      return Math.abs(box!.y + box!.height - (size.height));
+      return Math.abs(box!.y + box!.height - (size.height - 34));
     }).toBeLessThanOrEqual(1);
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
     await nav.getByRole('button', { name: 'Календарь' }).tap();

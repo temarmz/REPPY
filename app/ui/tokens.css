@@ -921,7 +921,8 @@
   --topbar-safe-top: env(safe-area-inset-top, 0px);
   --topbar-height: calc(var(--topbar-content-height) + var(--topbar-safe-top));
   --app-safe-bottom: env(safe-area-inset-bottom, 0px);
-  --bottom-nav-reserved: calc(var(--control-height-medium) + var(--space-18) + var(--app-safe-bottom));
+  --bottom-nav-inset: max(var(--space-12), var(--app-safe-bottom));
+  --bottom-nav-reserved: calc(var(--control-height-medium) + var(--space-18) + var(--bottom-nav-inset));
 }
 
 /* Semantic light theme. */

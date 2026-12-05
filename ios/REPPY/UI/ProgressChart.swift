@@ -5,14 +5,29 @@ struct ReppyProgressChart: View {
     var points: [ProgressPoint]
     var metric: String
     var unit: String
-    @State private var selectedDate: Date?
     @State private var selectedID: String?
     private let timeline: ProgressTimeline
     private let accessibilitySummary: String
+    private let mainRepetitionMaximum: Double?
+    private let bestSetRepetitions: [String: Double]
+    private let bestSetRepetitionMaximum: Double?
     init(points: [ProgressPoint], metric: String, unit: String) {
         self.points = points; self.metric = metric; self.unit = unit
         let timeline = ProgressTimeline(points: points)
         self.timeline = timeline
+        if unit == MeasureType.reps.label {
+            self.mainRepetitionMaximum = timeline.points.lazy.map { metric == "max" ? $0.maximum : $0.total }.max() ?? 0
+        } else {
+            self.mainRepetitionMaximum = nil
+        }
+        if points.first?.exercise.loadMode == .external && points.first?.exercise.measureType == .reps {
+            self.bestSetRepetitions = timeline.points.reduce(into: [:]) { repetitions, point in
+                repetitions[point.id] = Double(point.bestSet?.actual_reps ?? 0)
+            }
+        } else {
+            self.bestSetRepetitions = [:]
+        }
+        self.bestSetRepetitionMaximum = bestSetRepetitions.values.max()
         self.accessibilitySummary = timeline.points.map { point in
             let value = metric == "max" ? point.maximum : point.total
             let unitLabel = unit == MeasureType.reps.label
@@ -23,8 +38,12 @@ struct ReppyProgressChart: View {
     }
     private var ordered: [ProgressPoint] { timeline.points }
     private var monthly: Bool { timeline.monthly }
-    private var showReps: Bool { points.first?.exercise.loadMode == .external && points.first?.exercise.measureType == .reps }
     private var selected: ProgressPoint? { ordered.first { $0.id == selectedID } ?? ordered.last }
+    private func plottedDate(_ point: ProgressPoint) -> Date {
+        guard monthly else { return point.date }
+        return Calendar.current.dateInterval(of: .month, for: point.date)?.start ?? point.date
+    }
+
     @AxisContentBuilder private var dateAxis: some AxisContent {
         AxisMarks(values: .automatic(desiredCount: 3)) {
             AxisGridLine()
@@ -33,37 +52,108 @@ struct ReppyProgressChart: View {
         }
     }
 
-    @AxisContentBuilder private func valueAxis(repetitions: Bool) -> some AxisContent {
-        AxisMarks(values: repetitions ? .automatic(minimumStride: 1.0, desiredCount: 4) : .automatic(desiredCount: 4)) {
+    @AxisContentBuilder private func valueMarks(_ values: AxisMarkValues) -> some AxisContent {
+        AxisMarks(values: values) { tick in
             AxisGridLine()
-            AxisValueLabel().foregroundStyle(ReppyTheme.text)
+            if let number = tick.as(Double.self) {
+                AxisValueLabel {
+                    ZStack(alignment: .leading) {
+                        // Reserve the same space for both axes, including at larger type sizes.
+                        if bestSetRepetitionMaximum != nil { Text("8888").hidden().accessibilityHidden(true) }
+                        Text(number, format: .number)
+                    }.monospacedDigit().foregroundStyle(ReppyTheme.text)
+                }
+            }
         }
+    }
+
+    @ViewBuilder private func valueScale<Content: View>(
+        repetitionMaximum: Double?,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        if let repetitionMaximum {
+            let step = max(1, ceil(repetitionMaximum * 1.1 / 2))
+            let upperBound = 2 * step
+            content()
+                .chartYScale(domain: 0...upperBound)
+                .chartYAxis { valueMarks(.stride(by: step)) }
+        } else {
+            content().chartYAxis { valueMarks(.automatic(desiredCount: 4)) }
+        }
+    }
+
+    @ChartContentBuilder private func seriesMarks(
+        selected: ProgressPoint?,
+        label: String,
+        color: Color,
+        value: @escaping (ProgressPoint) -> Double
+    ) -> some ChartContent {
+        if let selected {
+            RuleMark(x: .value("Выбранное занятие", plottedDate(selected)))
+                .foregroundStyle(ReppyTheme.secondary)
+                .zIndex(-1)
+        }
+        ForEach(ordered) { point in
+            LineMark(x: .value("Дата", plottedDate(point)), y: .value(label, value(point)))
+                .foregroundStyle(color)
+                .symbol(.circle)
+                .symbolSize(22)
+        }
+        if let selected {
+            let marker = PointMark(x: .value("Дата", plottedDate(selected)), y: .value(label, value(selected)))
+            marker
+                .symbolSize(84)
+                .foregroundStyle(ReppyTheme.surface)
+                .symbol(.circle)
+                .zIndex(1)
+                .accessibilityHidden(true)
+            marker
+                .symbolSize(84)
+                .foregroundStyle(color)
+                .symbol(BasicChartSymbolShape.circle.strokeBorder(lineWidth: 1.5))
+                .zIndex(2)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func selectionGesture(_ proxy: ChartProxy) -> some Gesture {
+        func select(_ x: CGFloat) {
+            guard let date: Date = proxy.value(atX: x) else { return }
+            selectedID = ordered.min { abs(plottedDate($0).timeIntervalSince(date)) < abs(plottedDate($1).timeIntervalSince(date)) }?.id
+        }
+        return SpatialTapGesture().onEnded { select($0.location.x) }
+            .simultaneously(with: DragGesture(minimumDistance: 20).onChanged { drag in
+                if abs(drag.translation.width) > abs(drag.translation.height) { select(drag.location.x) }
+            })
     }
 
     var body: some View {
         let ordered = timeline.points
         let selected = ordered.first { $0.id == selectedID } ?? ordered.last
         if monthly { ReppyCaption(text: "По месяцам · последнее занятие месяца") }
-        Chart(ordered) { point in
-            LineMark(x: .value("Дата", point.date), y: .value(unit, metric == "max" ? point.maximum : point.total)).foregroundStyle(ReppyTheme.trendUp).symbol(.circle)
-            if point.id == selected?.id { RuleMark(x: .value("Выбранное занятие", point.date)).foregroundStyle(ReppyTheme.secondary) }
-        }.chartXAxis { dateAxis }.chartYAxis { valueAxis(repetitions: unit == MeasureType.reps.label) }
-            .chartYAxisLabel { Text(unit).foregroundStyle(ReppyTheme.text) }.frame(height: 180)
-            .chartXSelection(value: $selectedDate)
-            .onChange(of: selectedDate) { _, date in
-                if let date { selectedID = ordered.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }?.id }
+        valueScale(repetitionMaximum: mainRepetitionMaximum) {
+            Chart {
+                seriesMarks(selected: selected, label: unit, color: ReppyTheme.trendUp) { point in
+                    metric == "max" ? point.maximum : point.total
+                }
             }
+        }.chartXAxis { dateAxis }
+            .chartYAxisLabel { Text(unit).foregroundStyle(ReppyTheme.text) }.frame(height: 180)
+            .chartGesture { selectionGesture($0) }
             .accessibilityLabel("График прогресса, \(unit)")
             .accessibilityValue(accessibilitySummary)
-        if showReps {
-            Chart(ordered) { point in
-                LineMark(x: .value("Дата", point.date), y: .value("Повторы", point.bestSet?.actual_reps ?? 0))
-                    .foregroundStyle(ReppyTheme.trendDown).symbol(.circle)
-                if point.id == selected?.id { RuleMark(x: .value("Выбранное занятие", point.date)).foregroundStyle(ReppyTheme.secondary) }
-            }.chartXAxis { dateAxis }.chartYAxis { valueAxis(repetitions: true) }
+        if let bestSetRepetitionMaximum {
+            valueScale(repetitionMaximum: bestSetRepetitionMaximum) {
+                Chart {
+                    seriesMarks(selected: selected, label: "Повторы", color: ReppyTheme.trendDown) { point in
+                        bestSetRepetitions[point.id] ?? 0
+                    }
+                }
+            }.chartXAxis { dateAxis }
                 .chartYAxisLabel { Text(MeasureType.reps.label).foregroundStyle(ReppyTheme.text) }.frame(height: 120)
-                .chartXSelection(value: $selectedDate)
+                .chartGesture { selectionGesture($0) }
                 .accessibilityLabel("Повторы подхода с показанным весом")
+                .accessibilityIdentifier("progress-repetition-chart")
         }
         if let selected {
             HStack(spacing: ReppyMetrics.space12) {
