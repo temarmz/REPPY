@@ -67,6 +67,9 @@ struct AssignmentEditorScreen: View {
     @State private var timeDate = Date()
     @State private var reorder = false
     private var draftKey: String { "assignment:\(original?.id ?? (repeatAssignment.map { "repeat:" + $0.id } ?? (relationshipID ?? "new")))" }
+    private var saveDisabled: Bool {
+        draft.relationshipID.isEmpty || draft.workout.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.workout.exercises.isEmpty
+    }
     var body: some View {
         ReppyPage(back: true, title: "Тренировка") {
             ReppyCaption(text: original != nil ? "Изменить тренировку" : repeatAssignment != nil ? "Повторить тренировку" : "Создать тренировку")
@@ -86,21 +89,16 @@ struct AssignmentEditorScreen: View {
                 ReppyDateField(title: draft.format == .online ? "Рекомендованная дата" : "Дата", date: $draft.date, compact: true)
                 if draft.format == .inPerson { ReppyDateField(title: "Время", date: $timeDate, time: true, compact: true) }
             }
-            ReppyExerciseSectionHeader(disabled: store.busy, reorder: draft.workout.exercises.count > 1 ? { reorder = true } : nil, add: { picker = true })
+            ReppyHeading(text: "Упражнения")
             if draft.workout.exercises.isEmpty { ReppyEmpty(title: "Упражнения не добавлены", message: "Добавь упражнения перед назначением. До назначения черновик виден только тебе.") }
             ForEach($draft.workout.exercises) { $exercise in
                 ExerciseEditorCard(exercise: $exercise, relationshipID: draft.relationshipID,
                     onDelete: { draft.workout.exercises.removeAll { $0.id == exercise.id } })
             }
-        }.reppyFormActions(saveTitle: original == nil ? "Назначить" : "Сохранить", cancelTitle: "Отмена", disabled: draft.relationshipID.isEmpty || draft.workout.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.workout.exercises.isEmpty, busy: store.busy, hasChanges: hasChanges, save: {
-                Task {
-                    if await store.run({
-                        try await store.saveAssignment(id: draft.id, relationshipID: draft.relationshipID, workout: draft.workout, date: draft.date,
-                            time: draft.time, format: draft.format, original: draft.original, repeatedFrom: draft.repeatedFrom)
-                        try DraftStorage.remove(account: store.accountKey, key: draftKey)
-                    }) { dismiss() }
-                }
-            }, discard: {
+            ReppyButton(title: original == nil ? "Назначить" : "Сохранить", kind: .primary, disabled: saveDisabled || store.busy, action: save)
+        }.toolbar {
+            ReppyWorkoutToolbar(disabled: store.busy, reorder: draft.workout.exercises.count > 1 ? { reorder = true } : nil, add: { picker = true })
+        }.reppyFormActions(showsSave: false, busy: store.busy, hasChanges: hasChanges, save: save, discard: {
                 do { try DraftStorage.remove(account: store.accountKey, key: draftKey); dismiss() } catch { store.present(error) }
             }).onAppear { initialize() }
             .onChange(of: draft.workout) { _, _ in saveDraft() }.onChange(of: draft.relationshipID) { _, _ in saveDraft() }
@@ -112,6 +110,15 @@ struct AssignmentEditorScreen: View {
             .sheet(isPresented: $reorder) { NavigationStack { ReppyExerciseOrderEditor(exercises: $draft.workout.exercises) } }
             .sheet(isPresented: $picker) { NavigationStack { ExercisePickerScreen(exercises: $draft.workout.exercises) }.presentationCornerRadius(ReppyMetrics.modalRadius) }
 
+    }
+    private func save() {
+        Task {
+            if await store.run({
+                try await store.saveAssignment(id: draft.id, relationshipID: draft.relationshipID, workout: draft.workout, date: draft.date,
+                    time: draft.time, format: draft.format, original: draft.original, repeatedFrom: draft.repeatedFrom)
+                try DraftStorage.remove(account: store.accountKey, key: draftKey)
+            }) { dismiss() }
+        }
     }
     private func initialize() {
         guard !initialized else { return }; initialized = true

@@ -66,25 +66,21 @@ struct ReppySessionSummary: View {
         ReppyStack(compact: true) { ReppyCaption(text: title); ReppyHeading(text: value) }
     }
 }
-struct ReppyExerciseSectionHeader: View {
+struct ReppyWorkoutToolbar: ToolbarContent {
     var disabled = false
     var reorder: (() -> Void)? = nil
-    var add: (() -> Void)?
-    var body: some View {
-        HStack(spacing: ReppyMetrics.space12) {
-            ReppyHeading(text: "Упражнения").frame(maxWidth: .infinity, alignment: .leading)
-            if let reorder { Button(action: reorder) { ReppyToolbarIcon(icon: "arrow.up.arrow.down") }.buttonStyle(.plain).disabled(disabled).accessibilityLabel("Изменить порядок упражнений") }
-            if let add { Button(action: add) {
-                Image(systemName: "plus")
-                    .font(.system(size: ReppyMetrics.addExerciseIcon, weight: .medium))
-                    .foregroundStyle(disabled ? ReppyTheme.muted : ReppyTheme.selectedText)
-                    .frame(width: ReppyMetrics.control, height: ReppyMetrics.control)
-                    .background(disabled ? ReppyTheme.button : ReppyTheme.lime, in: RoundedRectangle(cornerRadius: ReppyMetrics.radius))
-            }
-            .buttonStyle(.plain)
-            .disabled(disabled)
-            .accessibilityLabel("Добавить упражнение")
-            }
+    var add: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button { reorder?() } label: { Image(systemName: "arrow.up.arrow.down") }
+                .modifier(ReppySecondaryToolbarStyle())
+                .disabled(disabled || reorder == nil)
+                .accessibilityLabel("Изменить порядок упражнений")
+            Button(action: add) { Image(systemName: "plus") }
+                .modifier(ReppySecondaryToolbarStyle())
+                .disabled(disabled)
+                .accessibilityLabel("Добавить упражнение")
         }
     }
 }
@@ -405,14 +401,16 @@ enum ReppyElapsedTime {
 }
 struct ReppyWorkoutOverview: View {
     var elapsed: String
-    var completed: Int
-    var total: Int
+    var status: String? = nil
+    var saving = false
+
     var body: some View {
-        ReppyStack(compact: true) {
-            ReppyRow {
-                Label(elapsed, systemImage: "timer").reppyTypography(.heading).monospacedDigit().accessibilityLabel("Время тренировки: \(elapsed)")
-                Spacer(minLength: 0)
-            }
+        ReppyRow {
+            Label(elapsed, systemImage: "timer")
+                .reppyTypography(.heading)
+                .monospacedDigit()
+                .accessibilityLabel("Время тренировки: \(elapsed)")
+            if let status { ReppyWorkoutSaveState(status: status, saving: saving) }
         }
     }
 }

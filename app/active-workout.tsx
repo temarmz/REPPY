@@ -1,6 +1,6 @@
 import ExerciseOrderEditor from './ui/exercise-order-editor';
 import { Badge } from './ui/patterns';
-import { Page, Box, Header, Inline, Strong, Time, Section, PageTitle, Footer } from './ui/elements';
+import { Page, Box, Inline, Time, Section, PageTitle, Footer } from './ui/elements';
 import { useContext, useEffect, useRef, useState } from 'react';
 import {
   cloneWorkout,
@@ -23,7 +23,7 @@ import Icon from './ui/icon';
 import { MOODS } from './mood';
 import { SelectOption } from './ui/elements';
 import { Field } from './ui/patterns';
-import { ActiveExerciseCard, ExerciseSectionHeader } from './ui/workout-exercise-card';
+import { ActiveExerciseCard, ExerciseSectionHeader, WorkoutToolbar } from './ui/workout-exercise-card';
 import ModalFrame from './ui/modal-frame';
 import { ActionButton, Button, Select, Textarea, TextField, Switch } from './ui/controls';
 import ExerciseInstructionModal from './ui/exercise-instruction-modal';
@@ -243,19 +243,21 @@ export default function ActiveWorkout({
 
   return (
     <Page className="active-workout-page active-workout-list-page">
-      <Box className="active-sticky-header">
-        <Header className="active-header">
-          <Button type="button" onClick={() => goBack(backPath)} aria-label="Вернуться назад"><Icon name="chevron-left" /></Button>
-          <Box className="active-header-copy"><Inline>{student ? `${student.name} · ${formatCalendarDay(scheduledFor)} · ${format === 'online' ? 'Онлайн' : scheduledTime}` : `${formatCalendarDay(scheduledFor)} · ${format === 'online' ? 'Онлайн' : scheduledTime}`}</Inline><Strong><Badge as="i" className={`save-state ${saveState}`} role="status" aria-live="polite">{saveState === 'error' ? 'Не сохранено' : saveState === 'saving' ? 'Сохраняем…' : 'Сохранено'}</Badge></Strong></Box>
-          <Button className="active-header-add" aria-label="Добавить упражнение" aria-haspopup="dialog" onClick={() => setPickerAfterId(workout.exercises.at(-1)?.id ?? 'start')}><Icon name="plus" /></Button>
-          <Box className="active-timing"><Time dateTime={'PT' + elapsed.elapsedSeconds + 'S'} aria-label={'Прошло ' + elapsed.label}>{elapsed.label}</Time></Box>
-        </Header>
-      </Box>
-
+      <WorkoutToolbar
+        onBack={() => goBack(backPath)}
+        backLabel="Вернуться назад"
+        onReorder={workout.exercises.length > 1 ? () => setOrderOpen(true) : undefined}
+        onAdd={() => setPickerAfterId(workout.exercises.at(-1)?.id ?? 'start')}
+      />
       <Section className="active-workout-overview">
         {editingHistory ? <TextField id="correction-workout-name" label="Название тренировки" value={workout.name} onChange={(event) => onWorkoutUpdate(session.id, { ...workout, name: event.target.value })} /> : <PageTitle>{workout.name}</PageTitle>}
+        <Inline className="active-workout-context">{[student?.name, formatCalendarDay(scheduledFor), format === 'online' ? 'Онлайн' : scheduledTime].filter(Boolean).join(' · ')}</Inline>
+        <Box className="active-workout-metadata">
+          <Time dateTime={'PT' + elapsed.elapsedSeconds + 'S'} aria-label={'Прошло ' + elapsed.label}>{elapsed.label}</Time>
+          <Badge className={`save-state ${saveState}`} role="status">{saveState === 'error' ? 'Не сохранено' : saveState === 'saving' ? 'Сохраняем…' : 'Сохранено'}</Badge>
+        </Box>
       </Section>
-      <ExerciseSectionHeader onReorder={workout.exercises.length > 1 ? () => setOrderOpen(true) : undefined} />
+      <ExerciseSectionHeader />
 
       <Section className="active-exercise-list">
         {workout.exercises.map((exercise, index) => {

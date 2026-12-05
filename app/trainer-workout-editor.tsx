@@ -2,7 +2,7 @@ import ExerciseOrderEditor from './ui/exercise-order-editor';
 import { validateAssignedWorkout } from './workout-validation';
 import { SectionHeading } from './ui/patterns';
 import { Fieldset, Legend, Box, Paragraph, Page, Section, Inline, Strong, Heading, Time, Small } from './ui/elements';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   cloneWorkout,
   dateKey,
@@ -22,11 +22,11 @@ import {
 import Icon, { type IconName } from './ui/icon';
 import WorkoutScheduleFields from './ui/workout-schedule-fields';
 import { ActionButton, FormError, TextField, Button } from './ui/controls';
-import { ExerciseSectionHeader, PlanExerciseCard } from './ui/workout-exercise-card';
+import { ExerciseSectionHeader, PlanExerciseCard, WorkoutToolbar } from './ui/workout-exercise-card';
 import { collectExerciseProgress, progressHref, progressKey } from './exercise-progress';
 import { subscriptionBalance, subscriptionEntriesFor } from './subscription-ledger';
 import ConfirmationModal from './ui/confirmation-modal';
-import { go, useRoutePath, useUnsavedNavigationGuard } from './navigation';
+import { go, goBack, useRoutePath, useUnsavedNavigationGuard } from './navigation';
 import NotFound from './not-found';
 import PageHeader from './route-page-header';
 import ReadOnlyExerciseList from './ui/read-only-exercise-list';
@@ -195,14 +195,26 @@ function WorkoutComposer({
 
   return (
     <Page className="content-page narrow-page" data-workout-composer>
-      <PageHeader back={backPath} eyebrow={eyebrow} title={title} />
-      <Section className={`plan-context-card ${contextClassName ?? 'assignment-edit-card'}`}>
-        <Box className="assignment-edit-person"><Avatar student={student} large={largeStudentAvatar} /><Box><Inline>УЧЕНИК</Inline><Strong>{student.name}</Strong>{workoutLabel && <Paragraph>{workoutLabel}</Paragraph>}</Box></Box>
-        {nameField}
-        {hasSchedule && <TrainingFormatField value={format} onChange={(value) => { setFormat(value); clearError(); }} />}
-        {hasSchedule && <WorkoutScheduleFields dateLabel={format === 'online' ? 'Рекомендованная дата' : dateLabel} timeLabel={timeLabel} scheduledFor={scheduledFor ?? ''} scheduledTime={scheduledTime} showTime={format === 'in-person'} onDateChange={(value) => { setScheduledFor(value); clearError(); }} onTimeChange={(value) => { setScheduledTime(value); clearError(); }} />}
-      </Section>
-      <WorkoutExerciseEditor persistenceKey={draftKey} studentId={student.id} exercises={exercises} customExercises={customExercises} onCreateCustomExercise={onCreateCustomExercise} onUpdateCustomExercise={onUpdateCustomExercise} onChange={(next) => { setExercises(next); clearError(); }} />
+      <WorkoutExerciseEditor
+        backPath={backPath}
+        disabled={submitting}
+        intro={<>
+          <PageHeader eyebrow={eyebrow} title={title} />
+          <Section className={`plan-context-card ${contextClassName ?? 'assignment-edit-card'}`}>
+            <Box className="assignment-edit-person"><Avatar student={student} large={largeStudentAvatar} /><Box><Inline>УЧЕНИК</Inline><Strong>{student.name}</Strong>{workoutLabel && <Paragraph>{workoutLabel}</Paragraph>}</Box></Box>
+            {nameField}
+            {hasSchedule && <TrainingFormatField value={format} onChange={(value) => { setFormat(value); clearError(); }} />}
+            {hasSchedule && <WorkoutScheduleFields dateLabel={format === 'online' ? 'Рекомендованная дата' : dateLabel} timeLabel={timeLabel} scheduledFor={scheduledFor ?? ''} scheduledTime={scheduledTime} showTime={format === 'in-person'} onDateChange={(value) => { setScheduledFor(value); clearError(); }} onTimeChange={(value) => { setScheduledTime(value); clearError(); }} />}
+          </Section>
+        </>}
+        persistenceKey={draftKey}
+        studentId={student.id}
+        exercises={exercises}
+        customExercises={customExercises}
+        onCreateCustomExercise={onCreateCustomExercise}
+        onUpdateCustomExercise={onUpdateCustomExercise}
+        onChange={(next) => { setExercises(next); clearError(); }}
+      />
       {error && <FormError>{error}</FormError>}
       {dangerAction && <ActionButton variant="danger" icon="trash" className="plan-delete-button" onClick={() => setDangerOpen(true)}>{dangerAction.label}</ActionButton>}
       <Box className="plan-submit-actions"><ActionButton icon={submitIcon} className={submitClassName} disabled={submitting || (disableSubmitUntilReady && !ready)} aria-busy={submitting} onClick={submit}>{submitting ? 'Выполняем…' : submitLabel}</ActionButton></Box>
@@ -331,6 +343,9 @@ export function NewAssignmentForStudent({
 }
 
 function WorkoutExerciseEditor({
+  backPath,
+  disabled,
+  intro,
   persistenceKey,
   studentId,
   exercises,
@@ -340,6 +355,9 @@ function WorkoutExerciseEditor({
   onChange,
   minSetsByExerciseId = {},
 }: {
+  backPath?: string;
+  disabled: boolean;
+  intro: ReactNode;
   persistenceKey: string;
   studentId: string;
   exercises: WorkoutExercise[];
@@ -444,38 +462,47 @@ function WorkoutExerciseEditor({
     : undefined;
 
   return (
-    <Section className="workout-plan-editor">
-      <ExerciseSectionHeader onReorder={exercises.length > 1 ? () => setOrderOpen(true) : undefined} onAdd={() => setPickerAfterId(exercises.at(-1)?.id ?? 'start')} />
-      <Box className="active-exercise-list plan-exercise-list">
-        {exercises.map((exercise, index) => (
-          <PlanExerciseCard
-            key={exercise.id}
-            exercise={exercise}
-            metadata={exerciseMetadata(exercise)}
-            index={index}
-            totalExercises={exercises.length}
-            recentlyMoved={recentlyMovedId === exercise.id}
-            onShowInstruction={() => setInstructionExercise(exercise)}
-            onShowActions={() => setActionExerciseId(exercise.id)}
-            onReorder={() => setOrderOpen(true)}
-            onMoveUp={() => moveExercise(index, index - 1)}
-            onMoveDown={() => moveExercise(index, index + 1)}
-            onNoteChange={(coachNote) => updateExercise(exercise.id, (current) => ({ ...current, coachNote }))}
-            onModeChange={(patch) => updateExercise(exercise.id, (current) => ({ ...current, ...patch }))}
-            onSetChange={(setIndex, patch) => updateExercise(exercise.id, (current) => {
-              const plannedSets = getExerciseSetPlans(current).map((set, currentIndex) => currentIndex === setIndex ? { ...set, ...patch } : set);
-              return withExerciseSetPlans(current, plannedSets);
-            })}
-            onAddSet={() => updateExercise(exercise.id, (current) => {
-              const plannedSets = getExerciseSetPlans(current);
-              plannedSets.push({ ...(plannedSets.at(-1) ?? { targetReps: 0, targetWeight: 0 }) });
-              return withExerciseSetPlans(current, plannedSets);
-            })}
-            canRemoveSet={getExerciseSetPlans(exercise).length > (minSetsByExerciseId[exercise.id] ?? 0)}
-            onRemoveSet={() => updateExercise(exercise.id, (current) => withExerciseSetPlans(current, getExerciseSetPlans(current).slice(0, -1)))}
-          />
-        ))}
-      </Box>
+    <>
+      <WorkoutToolbar
+        onBack={backPath ? () => goBack(backPath) : undefined}
+        onReorder={exercises.length > 1 ? () => setOrderOpen(true) : undefined}
+        onAdd={() => setPickerAfterId(exercises.at(-1)?.id ?? 'start')}
+        disabled={disabled}
+      />
+      {intro}
+      <Section className="workout-plan-editor">
+        <ExerciseSectionHeader />
+        <Box className="active-exercise-list plan-exercise-list">
+          {exercises.map((exercise, index) => (
+            <PlanExerciseCard
+              key={exercise.id}
+              exercise={exercise}
+              metadata={exerciseMetadata(exercise)}
+              index={index}
+              totalExercises={exercises.length}
+              recentlyMoved={recentlyMovedId === exercise.id}
+              onShowInstruction={() => setInstructionExercise(exercise)}
+              onShowActions={() => setActionExerciseId(exercise.id)}
+              onReorder={() => setOrderOpen(true)}
+              onMoveUp={() => moveExercise(index, index - 1)}
+              onMoveDown={() => moveExercise(index, index + 1)}
+              onNoteChange={(coachNote) => updateExercise(exercise.id, (current) => ({ ...current, coachNote }))}
+              onModeChange={(patch) => updateExercise(exercise.id, (current) => ({ ...current, ...patch }))}
+              onSetChange={(setIndex, patch) => updateExercise(exercise.id, (current) => {
+                const plannedSets = getExerciseSetPlans(current).map((set, currentIndex) => currentIndex === setIndex ? { ...set, ...patch } : set);
+                return withExerciseSetPlans(current, plannedSets);
+              })}
+              onAddSet={() => updateExercise(exercise.id, (current) => {
+                const plannedSets = getExerciseSetPlans(current);
+                plannedSets.push({ ...(plannedSets.at(-1) ?? { targetReps: 0, targetWeight: 0 }) });
+                return withExerciseSetPlans(current, plannedSets);
+              })}
+              canRemoveSet={getExerciseSetPlans(exercise).length > (minSetsByExerciseId[exercise.id] ?? 0)}
+              onRemoveSet={() => updateExercise(exercise.id, (current) => withExerciseSetPlans(current, getExerciseSetPlans(current).slice(0, -1)))}
+            />
+          ))}
+        </Box>
+      </Section>
 
       {orderOpen && <ExerciseOrderEditor exercises={exercises} onChange={onChange} onClose={() => setOrderOpen(false)} />}
       {pickerAfterId && <ExercisePicker persistenceKey={`picker:${persistenceKey}`} exercises={exercises} customExercises={customExercises} onCreateCustom={onCreateCustomExercise} onUpdateCustom={onUpdateCustomExercise} onClose={() => setPickerAfterId(null)} onSelect={addExercise} onRemove={removePickedExercise} canRemove={canRemovePickedExercise} />}
@@ -495,8 +522,7 @@ function WorkoutExerciseEditor({
         onClose={() => setActionExerciseId(null)}
         onDeleteExercise={() => { if (!actionDeleteDisabledReason) onChange(exercises.filter((item) => item.id !== actionExercise.id)); setActionExerciseId(null); }}
       />}
-
-    </Section>
+    </>
   );
 }
 

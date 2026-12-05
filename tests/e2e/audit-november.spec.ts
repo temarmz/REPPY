@@ -84,7 +84,7 @@ for (const theme of ['light', 'dark']) {
       localStorage.setItem('reppy-ui:theme', theme);
     }, { data, theme });
     await page.goto('/#/trainer/sessions/' + session.id + '/edit');
-    const status = page.locator('.active-header-copy .save-state');
+    const status = page.locator('.active-workout-metadata .save-state');
     await expect(status).toHaveAttribute('role', 'status');
     const colors = await status.evaluate(node => ['saved', 'saving', 'error'].map(state => {
       const clone = node.cloneNode(true) as HTMLElement;

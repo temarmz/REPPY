@@ -13,6 +13,9 @@ struct DesignKitScreen: View {
     @State private var sampleExercise: WorkoutExercise?
     @State private var sampleResults: [SetResult] = []
     @EnvironmentObject private var store: AppStore
+    @State private var workoutToolbar = false
+    @State private var toolbarExercises: [WorkoutExercise] = []
+
     var body: some View {
         ReppyPage(back: true, title: "Дизайн-кит") {
             ReppyCaption(text: "Общие компоненты iPhone")
@@ -35,7 +38,7 @@ struct DesignKitScreen: View {
             ReppyPaymentMethodPicker(selection: .constant("cash"))
             ReppyConnectedList(items: Array(store.data.subscriptions.prefix(3))) { ReppySubscriptionEntry(entry: $0, balanceAfter: 11, card: false) }
             ReppyInvitationReady(name: "Демо ученик", link: "https://demo.reppy.invalid/invite/example", expiresAt: nil, demo: true) {}
-            ReppyWorkoutOverview(elapsed: "1:02:03", completed: 3, total: 12)
+            ReppyWorkoutOverview(elapsed: "1:02:03", status: "Сохранено")
             ReppySetSummaryRow(number: 1, value: "10 повторов · 80 кг", completed: true)
             ReppySetSummaryRow(number: 2, value: "45 сек.", completed: false)
             ReppyFeedbackSummary(mood: .great, comment: "Длинный отзыв ученика о прошедшей тренировке.")
@@ -67,7 +70,11 @@ struct DesignKitScreen: View {
             }
             ReppyWorkoutSaveState(status: "Все изменения сохранены", saving: false)
             ReppyWorkoutSaveState(status: "Сохраняем…", saving: true)
-            ReppyExerciseSectionHeader(add: {}).onAppear {
+            ReppyButton(title: "Панель тренировки", icon: "plus") {
+                toolbarExercises = store.data.assignments.first?.workout_snapshot.exercises ?? []
+                workoutToolbar = true
+            }
+            ReppyHeading(text: "Упражнения").onAppear {
                 guard sampleExercise == nil, var exercise = store.data.assignments.first?.workout_snapshot.exercises.first else { return }
                 exercise.plannedSets = [SetPlan(targetReps: 8, targetWeight: 75.25), SetPlan(targetReps: 10, targetWeight: 70)]
                 sampleExercise = exercise
@@ -123,6 +130,15 @@ struct DesignKitScreen: View {
         }.sheet(isPresented: $orderOpen) {
             NavigationStack { ReppyExerciseOrderEditor(exercises: $orderedExercises) }
                 .onAppear { orderedExercises = store.data.assignments.first?.workout_snapshot.exercises ?? [] }
-        }.sheet(isPresented: $modal) { NavigationStack { ReppyPage(back: true) { ReppyTitle(text: "Модальное окно"); ReppyField(title: "Поле с клавиатурой", text: $text); } .reppyFormActions(hasChanges: false, save: { modal = false }, discard: { modal = false }) }.presentationCornerRadius(ReppyMetrics.modalRadius) }
+        }
+        .sheet(isPresented: $workoutToolbar) {
+            NavigationStack {
+                ActiveStructureScreen(workout: Binding(
+                    get: { Workout(name: "Панель тренировки", exercises: toolbarExercises) },
+                    set: { toolbarExercises = $0.exercises }
+                ), relationshipID: "")
+            }
+        }
+        .sheet(isPresented: $modal) { NavigationStack { ReppyPage(back: true) { ReppyTitle(text: "Модальное окно"); ReppyField(title: "Поле с клавиатурой", text: $text); } .reppyFormActions(hasChanges: false, save: { modal = false }, discard: { modal = false }) }.presentationCornerRadius(ReppyMetrics.modalRadius) }
     }
 }

@@ -14,18 +14,22 @@ for (const theme of ['dark', 'light'] as const) {
       await repeat.scrollIntoViewIfNeeded();
       await page.screenshot({ path: testInfo.outputPath('exercise-controls.png'), animations: 'disabled' });
       const add = page.getByRole('button', { name: 'Добавить упражнение', exact: true });
-      await expect(page.locator('.workout-plan-editor .form-section-heading').getByRole('button', { name: 'Добавить упражнение', exact: true })).toHaveCount(1);
+      await expect(page.locator('.workout-toolbar').getByRole('button', { name: 'Добавить упражнение', exact: true })).toHaveCount(1);
       await expect(add).toHaveAttribute('title', 'Добавить упражнение');
+      const toolbar = page.locator('.workout-toolbar');
+      await expect(toolbar).toHaveCSS('position', 'sticky');
+      const toolbarTop = await toolbar.evaluate(element => parseFloat(getComputedStyle(element).top));
       const icon = add.locator('.ui-icon');
       const foreground = await add.evaluate(element => getComputedStyle(element).color);
       await expect(icon).toHaveCSS('color', foreground);
       await expect(icon).toHaveCSS('background-color', foreground);
       await expect(icon).toHaveCSS('mask-image', /icon-plus\.svg/);
       for (const control of [repeat, card.getByRole('button', { name: 'Добавить подход', exact: false })]) {
-        await control.scrollIntoViewIfNeeded();
+        await control.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        await expect.poll(async () => Math.round((await toolbar.boundingBox())!.y)).toBe(Math.round(toolbarTop));
         expect(await control.evaluate(element => {
           const rect = element.getBoundingClientRect();
-          const button = document.querySelector('[data-route-active="true"] .plan-exercise-add')!.getBoundingClientRect();
+          const button = document.querySelector('[data-route-active="true"] .workout-toolbar-add')!.getBoundingClientRect();
           return Math.max(0, Math.min(rect.right, button.right) - Math.max(rect.left, button.left))
             * Math.max(0, Math.min(rect.bottom, button.bottom) - Math.max(rect.top, button.top));
         })).toBe(0);
