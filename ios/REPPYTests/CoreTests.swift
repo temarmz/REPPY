@@ -156,7 +156,10 @@ final class CoreTests: XCTestCase {
         let token = String(repeating: "a", count: 43)
         XCTAssertEqual(InvitationToken.parse(token), token)
         XCTAssertEqual(InvitationToken.parse("https://temarmz.github.io/REPPY/#/invite/" + token), token)
+        XCTAssertEqual(InvitationToken.parse("https://temarmz-reppy-fd37.twc1.net/#/invite/" + token), token)
         XCTAssertEqual(InvitationToken.parse("reppy://invite?token=" + token), token)
+        XCTAssertNil(InvitationToken.parse("https://temarmz-reppy-fd37.twc1.net/REPPY/#/invite/" + token))
+        XCTAssertNil(InvitationToken.parse("https://temarmz-reppy-fd37.twc1.net.evil.test/#/invite/" + token))
         XCTAssertNil(InvitationToken.parse("https://evil.test/REPPY/#/invite/" + token))
         XCTAssertNil(InvitationToken.parse("")); XCTAssertNil(InvitationToken.parse("short"))
     }

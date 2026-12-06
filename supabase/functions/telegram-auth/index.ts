@@ -1,16 +1,8 @@
 import { observeHandler } from '../_shared/observability.ts'
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 import { createRemoteJWKSet, jwtVerify } from 'npm:jose@6.1.0'
-import { isAllowedTelegramRedirect } from './redirects.ts'
+import { isAllowedTelegramRedirect, telegramAuthCorsHeaders } from './redirects.ts'
 import { issueRegistrationToken, verifyRegistrationToken, type TelegramIdentity } from './registration.ts'
-
-const appOrigin = 'https://temarmz.github.io'
-const corsHeaders = {
-  'Access-Control-Allow-Origin': appOrigin,
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  Vary: 'Origin',
-}
 
 type RateLimitResult = {
   allowed?: boolean
@@ -27,7 +19,7 @@ const rateRules: Record<string, { limit: number; windowSeconds: number; blockSec
 }
 
 function json(body: Record<string, unknown>, status = 200) {
-  return Response.json(body, { status, headers: corsHeaders })
+  return Response.json(body, { status })
 }
 
 function failure(code: string, error: string, status: number, extra: Record<string, unknown> = {}) {
@@ -96,7 +88,7 @@ async function verifyTelegramIdToken(idToken: string, nonce: string, clientId: s
 }
 
 Deno.serve(observeHandler('telegram-auth', async (request) => {
-  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders })
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204 })
   if (request.method !== 'POST') return failure('method_not_allowed', 'Method not allowed', 405)
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')
@@ -298,4 +290,4 @@ Deno.serve(observeHandler('telegram-auth', async (request) => {
   }
 
   return failure('unsupported_action', 'Unsupported action', 400)
-}))
+}, telegramAuthCorsHeaders))

@@ -24,7 +24,12 @@ type TelegramAuthResponse = {
 type RedirectIntent = { action: 'login' } | { action: 'accept-student-invitation'; invitationToken: string };
 type PendingRedirect = RedirectIntent & { state: string; nonce: string; verifier: string; returnHash: string; startedAt: number };
 const REDIRECT_STORAGE_KEY = 'reppy-telegram-oidc';
-const REDIRECT_URI = 'https://temarmz.github.io/REPPY/';
+const PAGES_REDIRECT_URI = 'https://temarmz.github.io/REPPY/';
+const TIMEWEB_ORIGIN = 'https://temarmz-reppy-fd37.twc1.net';
+
+function telegramRedirectUri() {
+  return window.location.origin === TIMEWEB_ORIGIN ? `${TIMEWEB_ORIGIN}/` : PAGES_REDIRECT_URI;
+}
 
 // OAuth client IDs are public identifiers. Keeping this value in the browser
 // lets us open Telegram synchronously from the click handler, which prevents
@@ -75,7 +80,7 @@ async function beginRedirectAuthorization(intent: RedirectIntent) {
   window.sessionStorage.setItem(REDIRECT_STORAGE_KEY, JSON.stringify(pending));
   const authUrl = new URL('https://oauth.telegram.org/auth');
   authUrl.search = new URLSearchParams({
-    response_type: 'code', client_id: String(TELEGRAM_OIDC_CLIENT_ID), redirect_uri: REDIRECT_URI,
+    response_type: 'code', client_id: String(TELEGRAM_OIDC_CLIENT_ID), redirect_uri: telegramRedirectUri(),
     scope: 'openid profile telegram:bot_access', state: pending.state, nonce: pending.nonce,
     code_challenge: base64Url(new Uint8Array(digest)), code_challenge_method: 'S256', lang: 'ru',
   }).toString();
@@ -290,7 +295,7 @@ export function completeTelegramRedirect(client: SupabaseClient) {
     let idToken = redirectAuthorization?.key === key ? redirectAuthorization.idToken : undefined;
     if (!idToken) {
       const exchange = await callTelegramAuth(client, {
-        action: 'exchange-code', code, verifier: pending.verifier, nonce: pending.nonce, redirectUri: REDIRECT_URI,
+        action: 'exchange-code', code, verifier: pending.verifier, nonce: pending.nonce, redirectUri: telegramRedirectUri(),
       });
       if (!exchange.idToken) throw new Error('Telegram не вернул подтверждение входа.');
       if (redirectCallback().key !== key) throw new DOMException('Попытка входа изменилась.', 'AbortError');

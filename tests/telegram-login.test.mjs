@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { completeTelegramTrainerRegistration, completeTelegramRedirect, restoreTelegramCallbackRoute, telegramSignIn } from '../app/telegram-login.ts';
+import { acceptInvitationWithTelegram, completeTelegramTrainerRegistration, completeTelegramRedirect, restoreTelegramCallbackRoute, telegramSignIn } from '../app/telegram-login.ts';
 
 function installTelegramWindow(result = 'telegram-id-token', { replacePopupProxy = false } = {}) {
   const popup = {
@@ -132,10 +132,58 @@ test('мобильный вход использует полный redirect с 
   const url = new URL(assigned);
   assert.equal(url.origin, 'https://oauth.telegram.org');
   assert.equal(url.searchParams.get('response_type'), 'code');
+  assert.equal(url.searchParams.get('redirect_uri'), 'https://temarmz.github.io/REPPY/');
   assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
   assert.ok(url.searchParams.get('code_challenge'));
   assert.equal(popupOpened, false);
   assert.ok(values.get('reppy-telegram-oidc'));
+});
+
+test('Timeweb invitation returns to the same site and exchanges the code with the same redirect URI', async (t) => {
+  const previousWindow = globalThis.window;
+  t.after(() => { globalThis.window = previousWindow; });
+  const callback = 'https://temarmz-reppy-fd37.twc1.net/';
+  const invitationHash = '#/invite/qa-invitation';
+  const location = new URL(`${callback}${invitationHash}`);
+  let assigned;
+  location.assign = url => { assigned = new URL(url); };
+  const values = new Map();
+  globalThis.window = {
+    location,
+    history: { replaceState(_state, _unused, url) { location.href = new URL(url, location).href; } },
+    sessionStorage: {
+      getItem: key => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: key => values.delete(key),
+    },
+  };
+  const actions = [];
+  const client = {
+    functions: { invoke: async (_name, { body }) => {
+      actions.push(body.action);
+      if (body.action === 'config') return { data: { redirectFlowConfigured: true }, error: null };
+      if (body.action === 'exchange-code') {
+        assert.equal(body.redirectUri, callback);
+        return { data: { idToken: 'qa-id-token' }, error: null };
+      }
+      assert.equal(body.invitationToken, 'qa-invitation');
+      return { data: { status: 'authenticated', tokenHash: 'qa-session-token' }, error: null };
+    } },
+    auth: { verifyOtp: async ({ token_hash }) => {
+      assert.equal(token_hash, 'qa-session-token');
+      return { error: null };
+    } },
+  };
+
+  assert.equal(await acceptInvitationWithTelegram(client, 'qa-invitation'), false);
+  assert.equal(assigned.searchParams.get('redirect_uri'), callback);
+  location.href = `${callback}?code=qa-code&state=${assigned.searchParams.get('state')}`;
+  restoreTelegramCallbackRoute();
+  assert.equal(location.hash, invitationHash);
+  await completeTelegramRedirect(client);
+  assert.deepEqual(actions, ['config', 'exchange-code', 'accept-student-invitation']);
+  assert.equal(location.href, `${callback}${invitationHash}`);
+  assert.equal(values.size, 0);
 });
 
 test('ошибка Telegram без Response.json не показывает техническую JS-ошибку', async () => {
