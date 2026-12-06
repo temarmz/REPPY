@@ -10,6 +10,8 @@ type TelegramMessage = {
 type TelegramUpdate = { message?: TelegramMessage }
 
 const telegramApi = (token: string, method: string) => `https://api.telegram.org/bot${token}/${method}`
+const reppyWebUrl = 'https://temarmz-reppy-fd37.twc1.net/'
+const iphoneInstructions = 'На iPhone открой REPPY в Safari. Если ссылка открылась в Telegram, скопируй её и вставь в Safari. Нажми «Поделиться» → «На экран „Домой“» → «Добавить». Если есть пункт «Открыть как веб-приложение», включи его перед добавлением.'
 
 function hasExpectedSecret(request: Request, expectedSecret: string): boolean {
   const receivedSecret = request.headers.get('x-telegram-bot-api-secret-token') ?? ''
@@ -26,7 +28,11 @@ async function sendMessage(token: string, chatId: number, text: string): Promise
   const response = await fetch(telegramApi(token, 'sendMessage'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, text }),
+    body: JSON.stringify({
+      chat_id: chatId,
+      text: `${text}\n\n${iphoneInstructions}`,
+      reply_markup: { inline_keyboard: [[{ text: 'Открыть REPPY', url: reppyWebUrl }]] },
+    }),
   })
 
   if (!response.ok) throw new Error(`Telegram sendMessage failed with ${response.status}`)
@@ -62,7 +68,7 @@ Deno.serve(observeHandler('telegram-webhook', async (request) => {
 
   const startCode = message.text?.match(/^\/start\s+([a-f0-9]{48})$/i)?.[1]?.toLowerCase()
   if (!startCode) {
-    await sendMessage(botToken, chatId, 'Привет! Открой REPPY, выбери «Подключить Telegram» и перейди по выданной ссылке.')
+    await sendMessage(botToken, chatId, 'Привет! Нажми «Открыть REPPY», чтобы перейти в приложение. Чтобы получать уведомления здесь, выбери «Подключить Telegram» в профиле REPPY.')
     return new Response('ok')
   }
 
