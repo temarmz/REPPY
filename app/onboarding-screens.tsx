@@ -1,5 +1,5 @@
 import { UI_ASSETS } from './ui/assets';
-import { Image, Page, Inline, Italic, Paragraph, Section, Box, PageTitle, LineBreak, Figure, FigCaption, Header, Heading, OrderedList, ListItem, Subheading, Card, List, Strong, Bold, Small } from './ui/elements';
+import { Image, Page, Inline, Italic, Paragraph, Section, Box, PageTitle, LineBreak, Figure, FigCaption, Header, Heading, Subheading, Card, Strong, Bold, Small } from './ui/elements';
 import EmptyState from './ui/empty-state';
 import { go } from './navigation';
 import { TRAINER_NAME, type Student } from './reppy-data';
@@ -27,89 +27,44 @@ export function LoadingScreen({ message, progress = false }: { message: string; 
 export function WelcomeScreen({ onLogin, accountMode = false }: { onLogin: () => void; accountMode?: boolean }) {
   return (
     <Page className="welcome-page">
+      <Header className="welcome-header">
+        <Brand />
+        <Button type="button" onClick={() => document.getElementById('pricing-title')?.focus()}>Тарифы</Button>
+      </Header>
       <Section className="welcome-screen">
-        <Box className="welcome-glow" aria-hidden="true" />
-        <Section className="welcome-card">
-          <Brand />
-          <Box className="welcome-copy">
-            <Paragraph className="eyebrow">Персональные тренировки без хаоса</Paragraph>
-            <PageTitle>ВЕДИ УЧЕНИКОВ.<LineBreak />ВИДЬ ПРОГРЕСС.</PageTitle>
-            <Paragraph className="welcome-description">Расписание, программы, результаты подходов и абонементы — в одной понятной связи между тренером и учеником.</Paragraph>
-          </Box>
+        <Box className="welcome-copy">
+          <Paragraph className="eyebrow">Для персональных тренеров</Paragraph>
+          <PageTitle>Веди учеников.<LineBreak /><Inline>Видь прогресс.</Inline></PageTitle>
+          <Paragraph className="welcome-description">Составляй программы, назначай занятия и следи за абонементами. Ученик отмечает подходы, а ты видишь, как меняются его результаты.</Paragraph>
           <Button className="primary-button" type="button" onClick={onLogin}>
-            <Icon name="arrow-right" /> {accountMode ? 'Войти в REPPY' : 'Попробовать REPPY'}
+            {accountMode ? 'Войти в REPPY' : 'Попробовать REPPY'} <Icon name="arrow-right" />
           </Button>
-          <Box className="hero-points" aria-label={accountMode ? 'Преимущества REPPY' : 'Преимущества демо'}>
-            {accountMode
-              ? <><Inline>Тренер и ученик</Inline><Inline>Данные синхронизированы</Inline><Inline>Работает на iPhone</Inline></>
-              : <><Inline>Без регистрации</Inline><Inline>Обе роли</Inline><Inline>Работает на iPhone</Inline></>}
-          </Box>
-        </Section>
-        <Figure className="hero-mascot">
-          <Image src={UI_ASSETS.mascot} alt="Маскот REPPY — спортивный динозавр" />
-          <FigCaption>TRAIN · TRACK · GROW</FigCaption>
-        </Figure>
+          <Paragraph className="welcome-note">{accountMode ? 'Первый ученик бесплатно' : 'Демо без регистрации'}</Paragraph>
+        </Box>
+        <Image className="hero-mascot" src={UI_ASSETS.mascot} alt="Динозавр REPPY со спортивной сумкой" />
       </Section>
 
-      <Section className="landing-section landing-flow" aria-labelledby="landing-flow-title">
-        <Header className="landing-section-heading">
-          <Paragraph className="eyebrow">От плана до результата</Paragraph>
-          <Heading id="landing-flow-title">ОДНА ТРЕНИРОВКА.<LineBreak />ТРИ ПОНЯТНЫХ ШАГА.</Heading>
-          <Paragraph>Никаких параллельных таблиц, переписок и потерянных результатов.</Paragraph>
-        </Header>
-        <OrderedList className="workflow-grid">
-          <ListItem><Inline>01</Inline><Icon name="calendar" /><Box><Subheading>Тренер назначает</Subheading><Paragraph>Выбирает ученика, дату и формат, затем адаптирует готовую программу под занятие.</Paragraph></Box></ListItem>
-          <ListItem><Inline>02</Inline><Icon name="workout" /><Box><Subheading>Ученик выполняет</Subheading><Paragraph>Заранее видит состав, а в зале отмечает подходы, веса и повторы по таймеру.</Paragraph></Box></ListItem>
-          <ListItem><Inline>03</Inline><Icon name="success" /><Box><Subheading>Оба видят итог</Subheading><Paragraph>Результат, самочувствие, комментарий и динамика сохраняются сразу после тренировки.</Paragraph></Box></ListItem>
-        </OrderedList>
-      </Section>
-
-      <Section className="landing-section role-section" aria-labelledby="roles-title">
-        <Header className="landing-section-heading">
-          <Paragraph className="eyebrow">Каждому — только нужное</Paragraph>
-          <Heading id="roles-title">ДВА ИНТЕРФЕЙСА.<LineBreak />ОДНА АКТУАЛЬНАЯ КАРТИНА.</Heading>
-        </Header>
-        <Box className="role-showcase-list">
-          <Card className="role-showcase">
-            <Box className="role-copy">
-              <Paragraph className="eyebrow">Для тренера</Paragraph>
-              <Subheading>День начинается с расписания</Subheading>
-              <Paragraph>Сразу видно, кто и во сколько приходит. Дальше — только действия по конкретному ученику.</Paragraph>
-              <List>
-                <ListItem><Icon name="check" /><Inline><Strong>Планирование</Strong>Шаблоны, назначения и календарь на ближайшие недели.</Inline></ListItem>
-                <ListItem><Icon name="check" /><Inline><Strong>Контекст ученика</Strong>Прогресс, ограничения, комментарии и история занятий.</Inline></ListItem>
-                <ListItem><Icon name="check" /><Inline><Strong>Абонементы</Strong>Остаток тренировок, оплаты и списание после занятия.</Inline></ListItem>
-              </List>
-            </Box>
-            <Figure className="landing-art-placeholder trainer-art">
-              <Box aria-hidden="true"><Inline>ART 01</Inline><Icon name="calendar" /><Bold>REPPY</Bold></Box>
-              <FigCaption><Strong>Тренер собирает неделю</Strong><Small>Место для авторской иллюстрации</Small></FigCaption>
+      <Section className="landing-section" aria-labelledby="product-title">
+        <Paragraph className="eyebrow">Внутри REPPY</Paragraph>
+        <Heading id="product-title">От плана до результата</Heading>
+        <Box className="product-gallery">
+          {[
+            { title: 'Планируй неделю', text: 'Открой расписание, выбери ученика и назначь занятие. Возьми готовую программу или повтори прошлую тренировку с новой нагрузкой.', image: UI_ASSETS.schedule, alt: 'Расписание занятий тренера' },
+            { title: 'Веди тренировку', text: 'Ученик видит твои подсказки, записывает вес и повторы прямо в зале. После занятия он может рассказать, как себя чувствует.', image: UI_ASSETS.workout, alt: 'Подходы, вес и повторы на экране ученика' },
+            { title: 'Сравнивай результаты', text: 'Выбери упражнение и сравни лучшие подходы по датам. Открой нужную тренировку, чтобы разобрать с учеником каждый подход.', image: UI_ASSETS.progress, alt: 'График прогресса по упражнению' },
+          ].map(({ title, text, image, alt }) => (
+            <Figure key={image}>
+              <FigCaption><Subheading>{title}</Subheading><Paragraph>{text}</Paragraph></FigCaption>
+              <Image src={image} alt={alt} loading="lazy" width={390} height={844} />
             </Figure>
-          </Card>
-
-          <Card className="role-showcase reverse">
-            <Box className="role-copy">
-              <Paragraph className="eyebrow">Для ученика</Paragraph>
-              <Subheading>На тренировке ничего не отвлекает</Subheading>
-              <Paragraph>До занятия — дата, формат и состав. Во время — текущие подходы, инструкции и таймер. После — понятная история.</Paragraph>
-              <List>
-                <ListItem><Icon name="check" /><Inline><Strong>Перед тренировкой</Strong>Просмотр программы, персональных видео и запрос другого времени без звонков.</Inline></ListItem>
-                <ListItem><Icon name="check" /><Inline><Strong>Во время</Strong>Вес, повторы, отметки подходов и общий таймер занятия.</Inline></ListItem>
-                <ListItem><Icon name="check" /><Inline><Strong>После</Strong>Самочувствие, комментарий тренеру и личная динамика.</Inline></ListItem>
-              </List>
-            </Box>
-            <Figure className="landing-art-placeholder student-art">
-              <Box aria-hidden="true"><Inline>ART 02</Inline><Icon name="workout" /><Bold>REPPY</Bold></Box>
-              <FigCaption><Strong>Ученик завершает подход</Strong><Small>Место для авторской иллюстрации</Small></FigCaption>
-            </Figure>
-          </Card>
+          ))}
         </Box>
       </Section>
 
       <Section className="pricing-section" aria-labelledby="pricing-title">
         <Header className="pricing-heading">
-          <Box><Paragraph className="eyebrow">Цена следует за практикой</Paragraph><Heading id="pricing-title">ПЛАТИ ЗА МАСШТАБ.<LineBreak />НЕ ЗА КАЖДОЕ ДЕЙСТВИЕ.</Heading></Box>
-          <Paragraph>Тариф определяется числом активных учеников — тех, кому назначена хотя бы одна тренировка в текущем месяце. Неактивные профили не считаются.</Paragraph>
+          <Heading id="pricing-title" tabIndex={-1}>Тарифы для тренера</Heading>
+          <Paragraph>Цена зависит от числа активных учеников. Ученик считается активным, если ему назначена хотя бы одна тренировка в текущем месяце.</Paragraph>
         </Header>
         <Box className="student-free-note"><Icon name="users" /><Inline><Strong>Для ученика — 0 ₽</Strong>Всегда и независимо от тарифа тренера.</Inline></Box>
         <Box className="price-tier-grid">
@@ -122,9 +77,10 @@ export function WelcomeScreen({ onLogin, accountMode = false }: { onLogin: () =>
       </Section>
 
       <Section className="landing-cta">
-        {accountMode
-          ? <Box><Paragraph className="eyebrow">Уже с нами?</Paragraph><Heading>ВЕРНИСЬ К ТРЕНИРОВКАМ.</Heading><Paragraph>Войди в аккаунт — расписание, ученики и результаты уже ждут в твоём кабинете.</Paragraph></Box>
-          : <Box><Paragraph className="eyebrow">Посмотри вживую</Paragraph><Heading>ПРОЙДИ ПУТЬ ТРЕНЕРА И УЧЕНИКА.</Heading><Paragraph>Демо уже заполнено примерами: можно назначить тренировку, выполнить её и проверить результат с обеих сторон.</Paragraph></Box>}
+        <Box>
+          <Heading>{accountMode ? 'Начни с одного ученика' : 'Попробуй обе роли'}</Heading>
+          <Paragraph>{accountMode ? 'Войди в REPPY, пригласи ученика по ссылке и назначь первую тренировку.' : 'В демо уже есть ученики и программы. Назначь занятие как тренер, затем переключись на ученика и отметь первый подход.'}</Paragraph>
+        </Box>
         <Button className="primary-button" type="button" onClick={onLogin}><Icon name="arrow-right" /> {accountMode ? 'Войти в аккаунт' : 'Открыть демо'}</Button>
       </Section>
     </Page>
