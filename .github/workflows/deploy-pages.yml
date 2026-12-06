@@ -1,4 +1,4 @@
-name: Web CI and standard Pages release
+name: Web CI
 
 on:
   push:
@@ -112,12 +112,3 @@ jobs:
             test-results/
           if-no-files-found: ignore
           retention-days: 14
-
-  deploy:
-    needs: [backend-integration, frontend-checks, browser-tests]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && !contains(github.event.head_commit.message, '[publish-now]')))
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    uses: ./.github/workflows/publish-pages.yml

@@ -3,7 +3,6 @@ import Foundation
 struct AppConfiguration {
     let url: URL
     let key: String
-    let webURL = URL(string: "https://temarmz.github.io/REPPY/")!
     static var current: AppConfiguration? {
         guard let value = Bundle.main.object(forInfoDictionaryKey: "SUPABASE_URL") as? String,
               let url = URL(string: value), url.scheme == "https", url.host != nil,

@@ -219,7 +219,7 @@ extension AppStore {
         if let existing { invitation = try await api.rpc("create_student_invitation", ["p_relationship_id": existing.id]) }
         else { invitation = try await api.rpc("create_student_with_invitation", ["p_name": name.trimmingCharacters(in: .whitespacesAndNewlines), "p_color": "orange", "p_timezone": TimeZone.current.identifier]) }
         try await loadData()
-        return StudentInvitationLink(link: api.configuration.webURL.absoluteString + "#/invite/" + invitation.token, expiresAt: ReppyDate.parse(invitation.expiresAt))
+        return StudentInvitationLink(link: InvitationToken.webLink(for: invitation.token), expiresAt: ReppyDate.parse(invitation.expiresAt))
     }
     func deletePendingStudent(_ studentID: String) async throws {
         try requireTrainer()

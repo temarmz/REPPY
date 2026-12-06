@@ -1,6 +1,13 @@
 import Foundation
 
 public enum InvitationToken {
+    private static let webHost = "temarmz-reppy-fd37.twc1.net"
+    private static let webPath = "/"
+
+    static func webLink(for token: String) -> String {
+        "https://\(webHost)\(webPath)#/invite/\(token)"
+    }
+
     public static func parse(_ raw: String) -> String? {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         var token = text
@@ -17,6 +24,6 @@ public enum InvitationToken {
     private static func isWebInvitationPath(_ parts: URLComponents) -> Bool {
         guard parts.user == nil, parts.password == nil, parts.port == nil || parts.port == 443 else { return false }
         return (parts.host == "temarmz.github.io" && parts.path == "/REPPY/") ||
-            (parts.host == "temarmz-reppy-fd37.twc1.net" && parts.path == "/")
+            (parts.host == webHost && parts.path == webPath)
     }
 }

@@ -1,16 +1,24 @@
 import { observeHandler } from '../_shared/observability.ts'
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
-const appOrigin = 'https://temarmz.github.io'
-const corsHeaders = {
-  'Access-Control-Allow-Origin': appOrigin,
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  Vary: 'Origin',
+const webOrigins = new Set([
+  'https://temarmz-reppy-fd37.twc1.net',
+  'https://temarmz.github.io',
+])
+
+function notificationCorsHeaders(request: Request): Headers {
+  const headers = new Headers({
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin',
+  })
+  const origin = request.headers.get('Origin')
+  if (origin && webOrigins.has(origin)) headers.set('Access-Control-Allow-Origin', origin)
+  return headers
 }
 
 function jsonResponse(body: Record<string, unknown>, status = 200): Response {
-  return Response.json(body, { status, headers: corsHeaders })
+  return Response.json(body, { status })
 }
 
 type Notification = {
@@ -126,10 +134,10 @@ async function sendMessage(botToken: string, notification: Notification): Promis
 
 Deno.serve(observeHandler('telegram-notifications', async (request) => {
   if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: corsHeaders })
+    return new Response(null, { status: 204 })
   }
   if (request.method !== 'POST') {
-    return new Response('Method not allowed', { status: 405, headers: corsHeaders })
+    return new Response('Method not allowed', { status: 405 })
   }
 
   const botToken = Deno.env.get('TELEGRAM_BOT_TOKEN')
@@ -194,4 +202,4 @@ Deno.serve(observeHandler('telegram-notifications', async (request) => {
   }
 
   return jsonResponse({ ok: true, claimed: data?.length ?? 0, sent })
-}))
+}, notificationCorsHeaders))
