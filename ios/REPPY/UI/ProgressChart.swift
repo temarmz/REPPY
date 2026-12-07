@@ -156,15 +156,16 @@ struct ReppyProgressChart: View {
                 .accessibilityIdentifier("progress-repetition-chart")
         }
         if let selected {
+            let completed = selected.date.formatted(date: .abbreviated, time: .omitted) + " · Завершено в " + selected.date.formatted(date: .omitted, time: .shortened)
             HStack(spacing: ReppyMetrics.space12) {
                 Button { move(-1) } label: { ReppyToolbarIcon(icon: "chevron.left") }
                     .disabled(selected.id == ordered.first?.id).accessibilityLabel("Предыдущее занятие").accessibilityIdentifier("progress-previous-session")
-                Text(monthly ? selected.date.formatted(.dateTime.month(.wide).year()) : selected.date.formatted(date: .abbreviated, time: .shortened))
+                Text(monthly ? selected.date.formatted(.dateTime.month(.wide).year()) : completed)
                     .font(.subheadline.weight(.medium)).multilineTextAlignment(.center).frame(maxWidth: .infinity).accessibilityIdentifier("progress-selected-date")
                 Button { move(1) } label: { ReppyToolbarIcon(icon: "chevron.right") }
                     .disabled(selected.id == ordered.last?.id).accessibilityLabel("Следующее занятие").accessibilityIdentifier("progress-next-session")
             }.buttonStyle(.plain)
-            if monthly { ReppyCaption(text: selected.date.formatted(date: .abbreviated, time: .shortened)) }
+            if monthly { ReppyCaption(text: completed) }
             let blocks = selected.session.workout_snapshot.exercises.filter { $0.progressKey == selected.exercise.progressKey }
             let resultsByBlock = Dictionary(grouping: selected.results, by: \.exercise_instance_id)
             ForEach(Array(blocks.enumerated()), id: \.element.id) { index, exercise in

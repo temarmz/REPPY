@@ -29,7 +29,7 @@ struct NotesScreen: View {
         }.onChange(of: focusedDay) { _, day in
             if let day { withAnimation { scroll.scrollTo(day, anchor: .bottom) } }
         }
-        }.overlay(alignment: .top) {
+        }.safeAreaInset(edge: .top, spacing: 0) {
             if let notice {
                 ReppyToast(message: notice.message, actionTitle: notice.day.flatMap { notes.conflicts[$0] == nil ? "Повторить" : "Выбрать версию" } ?? "Повторить") {
                     if let day = notice.day {

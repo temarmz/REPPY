@@ -23,7 +23,7 @@ struct SessionResultScreen: View {
                 let state = session.completed_at == nil ? "Незавершённая тренировка" : "Завершённая тренировка"
                 ReppyCaption(text: (store.isTrainer ? "\(assignment.flatMap { store.data.student(for: $0)?.name } ?? "Ученик") · " : "") + state)
                 ReppyTitle(text: session.workout_snapshot.name)
-                ReppyCaption(text: assignment?.scheduleLabel ?? ReppyDate.display(displayDate))
+                ReppyCaption(text: assignment.map { "По плану · " + $0.scheduleLabel } ?? ReppyDate.display(displayDate))
                 let results = store.data.sessionResults(sessionID)
                 ReppySessionSummary(session: session, results: results)
                 if session.auto_completed == true { ReppyCaption(text: "Тренировка завершена автоматически.") }

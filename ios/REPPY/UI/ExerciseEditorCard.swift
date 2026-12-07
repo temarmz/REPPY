@@ -28,7 +28,7 @@ struct ExerciseEditorCard: View {
             ReppyExerciseHeader(exercise: exercise) {
                 HStack(spacing: ReppyMetrics.space8) {
                     if store.isTrainer {
-                        Button { instructionOpen = true } label: { ReppyToolbarIcon(icon: "video") }
+                        Button { instructionOpen = true } label: { ReppyToolbarIcon(icon: "questionmark.circle") }
                             .accessibilityLabel("Инструкция и видео: \(exercise.name)")
                     }
                     exerciseMenu

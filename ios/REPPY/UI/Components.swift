@@ -23,7 +23,7 @@ struct ReppyPage<Content: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(ReppyMetrics.pageInset) }
             }
         }.onAppear { ActivityLog.record(back ? "screen.detail" : "screen.root") }.scrollDismissesKeyboard(.interactively).background(ReppyTheme.background)
-            .overlay(alignment: .top) {
+            .safeAreaInset(edge: .top, spacing: 0) {
                 if let error = store.error, !store.conflict, store.failedDraft == nil {
                     ReppyToast(message: error, actionTitle: "Закрыть") { store.error = nil }
                         .padding(.horizontal, ReppyMetrics.pageInset).padding(.top, ReppyMetrics.space8)
@@ -204,7 +204,7 @@ struct ReppyField: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.subheadline).foregroundStyle(ReppyTheme.secondary)
             if multiline {
-                TextField("", text: limitedText, prompt: placeholder.map { Text($0).foregroundStyle(ReppyTheme.placeholder) }, axis: .vertical).lineLimit(3...8).reppyField(invalid: error != nil).keyboardType(keyboard).accessibilityLabel(title).accessibilityHint(error ?? "")
+                TextField("", text: limitedText, prompt: placeholder.map { Text($0).foregroundStyle(ReppyTheme.placeholder) }, axis: .vertical).lineLimit(1...8).reppyField(invalid: error != nil).keyboardType(keyboard).accessibilityLabel(title).accessibilityHint(error ?? "")
             } else { TextField("", text: limitedText, prompt: placeholder.map { Text($0).foregroundStyle(ReppyTheme.placeholder) }).reppyField(invalid: error != nil).keyboardType(keyboard).accessibilityLabel(title).accessibilityHint(error ?? "") }
             if let characterLimit {
                 ReppyCaption(text: "\(text.utf16.count)/\(characterLimit)").frame(maxWidth: .infinity, alignment: .trailing)
@@ -219,7 +219,10 @@ private struct FieldModifier: ViewModifier {
     @FocusState private var focused: Bool
     @Environment(\.isEnabled) private var enabled
     func body(content: Content) -> some View {
-        content.reppyTypography(.body).focused($focused).padding(.horizontal, ReppyMetrics.controlPadding).padding(.vertical, ReppyMetrics.space12).frame(minHeight: compact ? ReppyMetrics.compact : ReppyMetrics.fieldHeight)
+        content.reppyTypography(.body).focused($focused)
+            .padding(.horizontal, compact ? ReppyMetrics.space6 : ReppyMetrics.space8)
+            .padding(.vertical, ReppyMetrics.space4)
+            .frame(minHeight: ReppyMetrics.small)
             .background(ReppyTheme.field, in: RoundedRectangle(cornerRadius: ReppyMetrics.radius))
             .overlay(RoundedRectangle(cornerRadius: ReppyMetrics.radius).stroke(invalid ? ReppyTheme.error : focused ? ReppyTheme.lime : ReppyTheme.outline, lineWidth: focused ? ReppyMetrics.focusWidth : 1))
             .opacity(enabled ? 1 : 0.4)
@@ -284,7 +287,7 @@ struct ReppyDateField: View {
                     pendingDate = date; presented = true
                 } label: {
                     Text(time ? date.formatted(.dateTime.hour().minute().locale(Locale(identifier: "ru_RU"))) : date.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "ru_RU"))))
-                }.buttonStyle(ReppyButtonStyle(compact: compact)).accessibilityLabel(title).accessibilityValue(date.formatted(date: time ? .omitted : .long, time: time ? .shortened : .omitted))
+                }.buttonStyle(.plain).reppyField(compact: compact).accessibilityLabel(title).accessibilityValue(date.formatted(date: time ? .omitted : .long, time: time ? .shortened : .omitted))
             }.sheet(isPresented: $presented) {
                 NavigationStack {
                     DatePicker(title, selection: $pendingDate, displayedComponents: time ? [.hourAndMinute] : [.date])

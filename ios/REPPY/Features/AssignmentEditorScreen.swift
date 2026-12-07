@@ -5,6 +5,7 @@ struct StudentAssignmentPickerScreen: View {
     var relationshipID: String
     var initialDate = Date()
     @State private var search = ""
+    @State private var creating = false
     private func completed(_ assignment: Assignment) -> Bool { assignment.status == "completed" || store.data.session(for: assignment.id)?.completed_at != nil }
     private var assignments: [Assignment] {
         store.data.assignments.filter { $0.relationship_id == relationshipID }.sorted {
@@ -23,7 +24,7 @@ struct StudentAssignmentPickerScreen: View {
             if let relationship = store.data.relationships.first(where: { $0.id == relationshipID }), relationship.status == "active",
                let student = store.data.students.first(where: { $0.id == relationship.student_id }) {
                 ReppyCaption(text: "\(student.name) · \(ReppyDate.display(ReppyDate.day(initialDate)))")
-                ReppyLink(title: "Создать тренировку", icon: "plus", kind: .primary) { AssignmentEditorScreen(relationshipID: relationshipID, initialDate: initialDate) }
+                ReppyButton(title: "Создать тренировку", icon: "plus", kind: .primary) { creating = true }
                 if assignments.isEmpty { ReppyEmpty(title: "Предыдущих тренировок нет", message: "Создай первую тренировку для этого ученика — позже её можно будет повторять на новые даты.", icon: "clock.arrow.circlepath") }
                 if !assignments.isEmpty && matches.isEmpty { ReppyEmpty(title: "Ничего не найдено", message: "Измени название в поиске.") }
                 ForEach(matches) { assignment in
@@ -36,6 +37,7 @@ struct StudentAssignmentPickerScreen: View {
 
             } else { ReppyEmpty(title: "Назначение недоступно", message: "Ученик должен принять приглашение перед назначением тренировки.", icon: "person.2") }
         }.navigationTitle("Выбрать тренировку").navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(isPresented: $creating) { AssignmentEditorScreen(relationshipID: relationshipID, initialDate: initialDate) }
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Название тренировки")
     }
 }

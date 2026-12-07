@@ -21,7 +21,6 @@ private extension ExerciseDefinition {
 
 struct ExercisePickerScreen: View {
     @EnvironmentObject private var store: AppStore
-    @Environment(\.dismiss) private var dismiss
     var onChoose: ((ExerciseDefinition) -> Void)?
     var exercises: Binding<[WorkoutExercise]>?
     var keepLastExercise = false
@@ -59,7 +58,7 @@ struct ExercisePickerScreen: View {
                         }, onAdd: { add(definition) }).disabled(store.busy)
                 } else { ReppyChoiceRow(title: definition.name, subtitle: definition.metadata) { add(definition) }.disabled(store.busy) }
             }
-        }.toolbar { ToolbarItem(placement: .confirmationAction) { Button(exercises == nil ? "Закрыть" : "Готово") { dismiss() } } }
+        }.reppyDismissAction(title: exercises == nil ? "Закрыть" : "Готово")
             .navigationDestination(isPresented: $createDefinition) { DefinitionFormScreen(seedName: search, seedMuscle: muscle, onSaved: add) }
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Поиск")
     }

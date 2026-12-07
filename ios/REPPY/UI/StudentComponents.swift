@@ -26,8 +26,9 @@ struct ReppyStudentDetails: View {
         } else {
         HStack(alignment: .top, spacing: ReppyMetrics.space12) {
             VStack(alignment: .leading, spacing: ReppyMetrics.space6) {
-                let facts = [student.height_cm.map { "\($0.reppyNumber) см" }, student.weight_kg.map { "\($0.reppyNumber) кг" }, student.gender == "male" ? "Мужской" : student.gender == "female" ? "Женский" : nil, student.phone?.isEmpty == false ? student.phone : nil].compactMap { $0 }
+                let facts = [student.height_cm.map { "\($0.reppyNumber) см" }, student.weight_kg.map { "\($0.reppyNumber) кг" }, student.gender == "male" ? "Мужской" : student.gender == "female" ? "Женский" : nil].compactMap { $0 }
                 if !facts.isEmpty { ReppyCaption(text: facts.joined(separator: " · ")) }
+                if let phone = student.phone, !phone.isEmpty { ReppyCaption(text: phone) }
                 if let text = student.contraindications, !text.isEmpty { ReppyCaption(text: "Ограничения: \(text)") }
             }.frame(maxWidth: .infinity, alignment: .leading)
             ReppyStudentEditButton(student: student)
