@@ -8,7 +8,7 @@ import { ActionButton, Button } from './controls';
 
 const dateLabel = (entry: ProgressEntry) => new Date(entry.timestamp).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
 const timeLabel = (entry: ProgressEntry) => new Date(entry.timestamp).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-const entryDate = (entry: ProgressEntry) => `${dateLabel(entry)} · ${timeLabel(entry)}`;
+const entryDate = (entry: ProgressEntry) => `${dateLabel(entry)} · Завершено в ${timeLabel(entry)}`;
 
 const chartUnitLabels = { weight: 'кг', duration: 'сек.', reps: 'Повторы' };
 const primaryPlotBottom = 145;

@@ -90,7 +90,7 @@ export function TrainerHome({ data }: { data: DemoState }) {
       <Section className="today-schedule">
         <Header>
           <Box><Heading>СЕГОДНЯ</Heading><Paragraph>{formatScheduleDay(todayKey)}</Paragraph></Box>
-          {todayAssignments.length > 0 && <Button className="schedule-add-button on-light" type="button" aria-label="Назначить тренировку на сегодня" onClick={() => startAssignment(todayKey)}><Icon name="plus" /></Button>}
+          {todayAssignments.length > 0 && <Button className="schedule-add-button" type="button" aria-label="Назначить тренировку на сегодня" onClick={() => startAssignment(todayKey)}><Icon name="plus" /></Button>}
         </Header>
         {todayAssignments.length ? (
           <Box className="today-session-list">{todayAssignments.map((assignment) => <TrainerPlanRow key={assignment.id} data={data} assignment={assignment} />)}</Box>

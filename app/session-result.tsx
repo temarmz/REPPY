@@ -63,7 +63,7 @@ export default function SessionResult({
   return (
     <Page className="content-page narrow-page">
       <RoutePageHeader back={trainerView ? `/trainer/clients/${session.studentId}` : '/student/calendar'} semanticBack eyebrow={`${trainerView ? `${student?.name} · ` : ''}${sessionState}`} preserveEyebrowCase title={workout.name.toUpperCase()} />
-      <Paragraph>{assignment ? assignmentScheduleLabel(assignment) : formatDay(session.completedAt ?? session.startedAt)}</Paragraph>
+      <Paragraph>{assignment?.scheduledTime && assignment.format !== 'online' && 'Начало по плану · '}{assignment ? assignmentScheduleLabel(assignment) : formatDay(session.completedAt ?? session.startedAt)}</Paragraph>
       <DefinitionList className="session-summary" aria-label="Итоги тренировки">
         <Box><DefinitionTerm>Длительность</DefinitionTerm><DefinitionValue>{elapsed}</DefinitionValue></Box>
         <Box><DefinitionTerm>Подходы</DefinitionTerm><DefinitionValue>{session.results.length}</DefinitionValue></Box>

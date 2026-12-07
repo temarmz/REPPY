@@ -437,12 +437,10 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--lime); outl
 .today-schedule { color: var(--text-primary); }
 .today-schedule > header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-18); margin-bottom: var(--space-24); }
 .today-schedule > header h2 { margin: 0; font-size: clamp(var(--font-size-40), 7vw, var(--font-size-66)); line-height: .9; letter-spacing: normal; }
-.today-schedule > header p { margin: var(--space-10) 0 0; color: var(--palette-626961); font-size: var(--font-size-14); font-weight:var(--font-weight-750); }
+.today-schedule > header p { margin: var(--space-10) 0 0; color: var(--text-secondary); font-size: var(--font-size-14); font-weight:var(--font-weight-750); }
 .schedule-add-button { display: grid; width: calc(var(--size-44) * var(--ui-control-width-scale)); height: var(--control-height-small); flex: 0 0 auto; place-items: center; border: 0; border-radius: var(--control-radius); padding: 0; background: var(--button-bg); color: var(--muted); cursor: pointer; }
 .schedule-add-button:hover { background: var(--tint-c6ff3d-100); }
 .schedule-add-button .ui-icon { width: calc(var(--size-18) * var(--ui-icon-scale)); height: calc(var(--size-18) * var(--ui-icon-scale)); }
-.schedule-add-button.on-light { background: var(--button-on-light-bg); color: var(--palette-626961); }
-.schedule-add-button.on-light:hover { background: var(--tint-5f7f18-130); }
 
 .today-empty { display: grid; width: 100%; min-height: calc(var(--size-140) * var(--ui-control-height-scale)); justify-items: center; place-content: center; gap: var(--space-7); border: 0; border-radius: var(--card-radius); background: var(--button-bg); color: var(--text-primary); cursor: pointer; text-align: center; }
 .today-empty:hover { background: var(--button-hover-bg); }
@@ -504,11 +502,6 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--lime); outl
 .today-schedule .plan-session-row { border-bottom-color: var(--tint-070908-75); }
 .today-schedule .plan-session-row > time { color: var(--text-primary); }
 .today-schedule .plan-session-row small { color: var(--muted); }
-.today-schedule .plan-session-status .ui-icon:last-child { color: var(--palette-6d746c); }
-.today-schedule .person-avatar.lime { border-color: var(--tint-5c7b1e-160); background: var(--tint-070908-55); color: var(--palette-626961); border: 0; }
-.today-schedule .person-avatar.violet { border-color: var(--tint-664d9e-160); background: var(--tint-070908-55); color: var(--palette-626961); border: 0; }
-.today-schedule .person-avatar.pink { border-color: var(--tint-9e4885-150); background: var(--tint-070908-55); color: var(--palette-626961); border: 0; }
-.today-schedule .person-avatar.orange { border-color: var(--tint-99532f-150); background: var(--tint-070908-55); color: var(--palette-626961); border: 0; }
 .schedule-student-picker { overflow-y: auto; }
 .schedule-student-picker .eyebrow { margin-bottom: var(--space-6); text-transform: none; }
 .schedule-student-list { overflow: hidden; border: 0; border-radius: var(--card-radius); background: var(--surface); }
@@ -1476,6 +1469,7 @@ body.modal-open .bottom-nav { display: none; }
 .instruction-textarea { display: block; width: 100%; min-height: calc(var(--size-170) * var(--ui-control-height-scale)); resize: vertical; border: 1px solid var(--field-outline); border-radius: var(--control-radius); padding: var(--space-14) var(--space-15); background: var(--field-bg); color: var(--text-primary); font: inherit; font-size: var(--font-size-16); line-height: 1.55; }
 .instruction-copy { white-space: pre-wrap; }
 .instruction-empty { color: var(--muted) !important; }
+.exercise-instruction-body > .primary-button { margin-top: var(--space-14); }
 .exercise-instruction-body > .wide-secondary:last-child { margin-top: var(--space-18); }
 .exercise-instruction-body ul { display: grid; gap: var(--space-9); margin: var(--space-18) 0 0; padding-left: var(--space-20); color: var(--muted); font-size: var(--font-size-14); line-height: 1.5; }
 .exercise-actions-sheet { display: grid; grid-template-rows: auto auto minmax(0,1fr); }
@@ -1719,7 +1713,7 @@ body.modal-open .bottom-nav { display: none; }
   gap: var(--space-14);
   padding: var(--space-18);
 }
-.readonly-exercise-card > header .exercise-help { display: grid; width: calc(var(--size-42) * var(--ui-control-width-scale)); height: calc(var(--size-42) * var(--ui-control-height-scale)); place-items: center; border: 0; border-radius: var(--control-radius); background: var(--button-bg); color: var(--muted); cursor: pointer; }
+.readonly-exercise-card > header .exercise-help { display: grid; width: calc(var(--size-44) * var(--ui-control-width-scale)); height: var(--control-height-small); place-items: center; border: 0; border-radius: var(--control-radius); background: var(--button-bg); color: var(--muted); cursor: pointer; }
 .readonly-exercise-card > header .exercise-help .ui-icon { width: calc(var(--size-24) * var(--ui-icon-scale)); height: calc(var(--size-24) * var(--ui-icon-scale)); }
 .readonly-exercise-card > header > span {
   color: var(--lime);
@@ -1888,6 +1882,7 @@ body.modal-open .bottom-nav { display: none; }
 .student-profile-intro .athlete-details-compact { margin: 0 0 var(--space-32); padding: 0; border: 0; }
 .athlete-inline-summary { display: flex; align-items: flex-start; gap: var(--space-12); }
 .athlete-inline-summary > div { min-width: 0; }
+.athlete-inline-summary .athlete-phone { display: inline-block; max-width: 100%; }
 .athlete-inline-summary p { margin: 0 0 var(--space-5); font-size: var(--font-size-13); line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
 .athlete-inline-summary .athlete-edit-icon { width: calc(var(--size-44) * var(--ui-control-width-scale)); min-height: var(--control-height-small); padding: 0; flex: 0 0 auto; }
 .athlete-details-compact .athlete-form { margin-top: var(--space-18); }
@@ -1939,7 +1934,7 @@ body.modal-open .bottom-nav { display: none; }
 .subscription-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-10); margin-top: var(--space-22); }
 .subscription-actions .primary-button, .subscription-actions .wide-secondary { min-height: var(--control-height-medium); }
 
-.student-subscription-status { width: 100%; color: var(--text-primary); text-align: left; cursor: pointer; display: grid; min-height: var(--size-76); grid-template-columns: auto minmax(0,1fr); align-items: center; gap: var(--space-13); margin-bottom: var(--space-16); border: 0; border-radius: var(--card-radius); padding: var(--space-14) var(--space-17); background: var(--surface); }
+.student-subscription-status { width: 100%; color: var(--text-primary); text-align: left; cursor: pointer; display: grid; min-height: var(--size-76); grid-template-columns: auto minmax(0,1fr); align-items: center; gap: var(--space-13); margin-bottom: var(--card-list-gap); border: 0; border-radius: var(--card-radius); padding: var(--space-14) var(--space-17); background: var(--surface); }
 .student-subscription-status > span { display: grid; width: var(--size-42); height: var(--size-42); place-items: center; border-radius: var(--control-radius); background: transparent; color: var(--lime); }
 .student-subscription-status > span .ui-icon { width: calc(var(--size-19) * var(--ui-icon-scale)); height: calc(var(--size-19) * var(--ui-icon-scale)); }
 .student-subscription-status > div { display: grid; gap: var(--space-4); }
@@ -2215,7 +2210,10 @@ textarea::placeholder { color: var(--field-placeholder); opacity: 1; }
 @media (max-width: 380px) {
   .calendar-page .calendar-card { padding-right: var(--space-2); padding-left: var(--space-2); }
   .calendar-page :is(.calendar-grid, .calendar-weekdays) { column-gap: var(--space-2); }
-  .active-exercise-footer-actions { grid-template-columns: 1fr; border-top: 0; padding-top: var(--space-6); margin-top: var(--space-8); gap: var(--space-8); }
+}
+
+@media (max-width: 440px) {
+  .active-exercise-footer-actions { grid-template-columns: 1fr; }
   .set-count-control { width: 100%; justify-content: space-between; min-height: var(--control-height-small); }
   .active-exercise-footer-actions > button { width: 100%; }
 }
