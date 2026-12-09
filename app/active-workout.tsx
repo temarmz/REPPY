@@ -63,6 +63,7 @@ export default function ActiveWorkout({
   onFinish,
   trainerCanWaiveCharge = false,
   editingHistory = false,
+  correctionDirty = false,
   customExercises = [],
   onCreateCustomExercise,
   onUpdateCustomExercise,
@@ -80,6 +81,7 @@ export default function ActiveWorkout({
   onFinish: (sessionId: string, options: WorkoutFinishOptions) => void;
   trainerCanWaiveCharge?: boolean;
   editingHistory?: boolean;
+  correctionDirty?: boolean;
   balance?: number;
   customExercises?: ExerciseDefinition[];
   onCreateCustomExercise?: (definition: ExerciseDefinition) => void;
@@ -255,7 +257,7 @@ export default function ActiveWorkout({
         {editingHistory ? <TextField id="correction-workout-name" label="Название тренировки" value={workout.name} onChange={(event) => onWorkoutUpdate(session.id, { ...workout, name: event.target.value })} /> : <PageTitle>{workout.name}</PageTitle>}
         <Box className="active-workout-metadata">
           <Time dateTime={'PT' + elapsed.elapsedSeconds + 'S'} aria-label={'Прошло ' + elapsed.label}><Icon name="history" />{elapsed.label}</Time>
-          <Badge className={`save-state ${saveState}`} role="status">{saveState === 'error' ? 'Не сохранено' : saveState === 'saving' ? 'Сохраняем…' : 'Сохранено'}</Badge>
+          <Badge className={`save-state ${saveState}`} role="status">{saveState === 'error' ? 'Не сохранено' : saveState === 'saving' ? 'Сохраняем…' : correctionDirty ? 'Черновик' : 'Сохранено'}</Badge>
         </Box>
       </Section>
       <ExerciseSectionHeader />

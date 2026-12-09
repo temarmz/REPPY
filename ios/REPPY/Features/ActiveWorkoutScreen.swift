@@ -4,6 +4,11 @@ struct SessionDraft: Codable {
     var session: WorkoutSession
     var workout: Workout
     var results: [SetResult]
+
+    func matches(_ remote: WorkoutSession, results stored: [SetResult]) -> Bool {
+        session.id == remote.id && workout == remote.workout_snapshot &&
+            results.sorted { $0.id < $1.id } == stored.sorted { $0.id < $1.id }
+    }
 }
 struct ActiveWorkoutScreen: View {
     @EnvironmentObject private var store: AppStore
@@ -39,12 +44,12 @@ struct ActiveWorkoutScreen: View {
         else { activeContent }
     }
     private var activeContent: some View {
-        ReppyPage(back: true, onConflictReload: { Task { await loadServerVersion() } }) {
+        ReppyPage(back: true, onConflictReload: { confirmReload = true }) {
             if let value = draft {
                 if let assignment = store.data.assignments.first(where: { $0.id == value.session.assignment_id }) { ReppyCaption(text: "\(store.data.student(for: assignment)?.name ?? "Ученик") · \(assignment.scheduleLabel)") }
                 if editingHistory { ReppyField(title: "Название тренировки", text: Binding(get: { draft?.workout.name ?? "" }, set: { draft?.workout.name = $0 })) }
                 else { ReppyTitle(text: value.workout.name) }
-                if store.conflict {
+                if store.conflict || status == .outdatedDraft {
                     ReppyButton(title: "Загрузить актуальную тренировку", icon: "arrow.clockwise", disabled: saving || store.busy) { confirmReload = true }
                 }
                 if editingHistory, let completedAt = value.session.completed_at.flatMap(ReppyDate.parse) {
@@ -70,6 +75,7 @@ struct ActiveWorkoutScreen: View {
                         })
                 }
                 ReppyButton(title: editingHistory ? "Сохранить исправления" : "Завершить тренировку", icon: "checkmark", kind: .primary, disabled: saving || store.busy) {
+                    if status == .outdatedDraft || store.conflict { confirmReload = true; return }
                     if editingHistory { Task { await flush(); if revision == savedRevision { dismiss() } } } else { finish = true }
                 }
                 if editingHistory && revision != savedRevision {
@@ -78,7 +84,7 @@ struct ActiveWorkoutScreen: View {
                     }
                 }
             } else { ReppyEmpty(title: "Не удалось открыть тренировку", message: "Вернись к плану и обнови данные.") }
-        }.toolbar {
+        }.workoutScrolling().toolbar {
             ReppyWorkoutToolbar(
                 disabled: saving || store.busy || draft == nil,
                 reorder: (draft?.workout.exercises.count ?? 0) > 1 ? { reorder = true } : nil,
@@ -86,13 +92,14 @@ struct ActiveWorkoutScreen: View {
             )
         }
             .onAppear { initialize() }
-            .onChange(of: draft?.results) { _, _ in changed() }
+            .onChange(of: draft?.results) { old, _ in if old != nil { changed() } }
             .onChange(of: draft?.workout) { old, _ in
+                guard old != nil else { return }
                 if draft?.workout != draft?.session.workout_snapshot { reconcileResults(previous: old) }
                 changed()
             }
             .onChange(of: store.busy) { _, busy in
-                if !editingHistory, !busy, !saving, !restoringRemote, store.error == nil, !store.conflict, revision != savedRevision { Task { await flush() } }
+                if !editingHistory, !busy, !saving, !restoringRemote, status == .pending || status == .restored, store.error == nil, !store.conflict, revision != savedRevision { Task { await flush() } }
             }
             .onChange(of: store.networkAvailable) { _, available in if available && !editingHistory { Task { await flush() } } }
             .onChange(of: store.data.sessions.first(where: { $0.id == sessionID })?.revision) { _, _ in
@@ -140,11 +147,14 @@ struct ActiveWorkoutScreen: View {
             }
             .confirmationDialog("Изменения тренировки отличаются на двух устройствах. Выбери, какой вариант сохранить.", isPresented: $confirmReload, titleVisibility: .visible) {
                 Button("Сохранить мой вариант") { Task {
-                    guard let local = draft else { return }
+                    guard let local = draft, !store.busy, !saving else { return }
+                    restoringRemote = true
                     await store.reload()
+                    restoringRemote = false
                     guard store.error == nil, let remote = store.data.sessions.first(where: { $0.id == sessionID }), (remote.completed_at == nil || editingHistory) else { return }
                     baseResults = store.data.sessionResults(sessionID)
                     draft = SessionDraft(session: remote, workout: local.workout, results: local.results)
+                    status = .pending
                     revision += 1; savedRevision = 0
                     await flush()
                 } }
@@ -204,9 +214,20 @@ struct ActiveWorkoutScreen: View {
         if session.completed_at != nil && !editingHistory { completed = true; return }
         baseResults = store.data.sessionResults(sessionID)
         if let restored: SessionDraft = store.restoreDraft(key: draftKey) {
-            draft = restored; revision = 1; savedRevision = 0
-            if restored.session.revision != session.revision { store.present(APIError.conflict); status = .outdatedDraft }
-            else { status = .restored }
+            if restored.matches(session, results: baseResults) {
+                draft = SessionDraft(session: session, workout: session.workout_snapshot, results: baseResults)
+                do { try DraftStorage.remove(account: draftAccount, key: draftKey) } catch { store.present(error) }
+                return
+            }
+            draft = restored
+            revision = 1
+            if restored.session.revision != session.revision {
+                // A stale local draft belongs to this editor, not the whole account.
+                status = .outdatedDraft
+            } else {
+                status = .restored
+                if !editingHistory { scheduleSave() }
+            }
         } else { draft = SessionDraft(session: session, workout: session.workout_snapshot, results: store.data.sessionResults(sessionID)); reconcileResults() }
     }
     private func reconcileResults(previous: Workout? = nil) {
@@ -217,22 +238,28 @@ struct ActiveWorkoutScreen: View {
     }
     private func changed() {
         guard let draft, (draft.session.completed_at == nil || editingHistory), !completed else { return }
-        if let saved = store.data.sessions.first(where: { $0.id == sessionID }), draft.workout == saved.workout_snapshot,
-           draft.results.sorted(by: { $0.id < $1.id }) == store.data.sessionResults(sessionID).sorted(by: { $0.id < $1.id }) {
+        // Reverting while a write is in flight is a new edit: the pending
+        // acknowledgement can still replace the value currently in the store.
+        if !saving, let saved = store.data.sessions.first(where: { $0.id == sessionID }),
+           draft.matches(saved, results: store.data.sessionResults(sessionID)) {
             savedRevision = revision; status = .saved
-            if editingHistory {
-                do { try DraftStorage.remove(account: store.accountKey, key: draftKey) } catch { store.present(error) }
-            }
+            self.draft?.session = saved
+            baseResults = store.data.sessionResults(sessionID)
+            do { try DraftStorage.remove(account: draftAccount, key: draftKey) } catch { store.present(error) }
             return
         }
-        revision += 1; status = .pending
+        revision += 1
+        if status != .outdatedDraft { status = .pending }
         do { try DraftStorage.save(draft, account: store.accountKey, key: draftKey) } catch { store.present(error) }
+        if !editingHistory && status != .outdatedDraft { scheduleSave() }
+    }
+    private func scheduleSave() {
         debounce?.cancel()
-        guard !editingHistory else { return }
         debounce = Task { try? await Task.sleep(for: .milliseconds(700)); guard !Task.isCancelled else { return }; await flush() }
     }
     private func flush() async {
         guard let value = draft, !saving, !restoringRemote, !store.busy, revision != savedRevision else { return }
+        guard status != .outdatedDraft else { return }
         guard !store.conflict else { status = .conflict; return }
         saving = true; status = .saving; let version = revision
         let success = await store.run { try await store.saveProgress(value.session, workout: value.workout, results: value.results, baseResults: baseResults) }
@@ -263,6 +290,7 @@ struct ActiveWorkoutScreen: View {
         } else { status = .failed }
     }
     private func complete() async {
+        guard status != .outdatedDraft else { finish = false; confirmReload = true; return }
         if var value = draft {
             value.results = value.results.map { result in var next = result; next.completed = next.actual_reps > 0; return next }
             draft = value
@@ -293,7 +321,6 @@ struct ActiveStructureScreen: View {
     @State private var picker = false
     @State private var reorder = false
     var body: some View {
-        ScrollViewReader { proxy in
         ReppyPage(back: true, title: "План выполнения") {
             ReppyHeading(text: "Упражнения")
             ForEach($workout.exercises) { $exercise in
@@ -302,8 +329,7 @@ struct ActiveStructureScreen: View {
                 }, canDelete: workout.exercises.count > 1, measurementLocked: measurementLocked(exercise.id), isActive: true).id(exercise.id)
             }
             ReppyButton(title: "Готово", kind: .primary) { dismiss() }
-        }.onAppear { if let selectedExerciseID { proxy.scrollTo(selectedExerciseID, anchor: .top) } }
-        }.toolbar {
+        }.workoutScrolling(initialExercise: selectedExerciseID).toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button { dismiss() } label: { Image(systemName: "xmark") }
                     .modifier(ReppySecondaryToolbarStyle())

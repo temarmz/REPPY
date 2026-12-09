@@ -6,6 +6,23 @@ import XCTest
 #endif
 
 final class WorkoutExecutionTests: XCTestCase {
+    func testWebWorkoutWithoutCreationTimestamp() throws {
+        let data = try TestFixtures.load()
+        var session = try XCTUnwrap(data.sessions.first)
+        session.completed_at = nil
+        session.workout_snapshot.createdAt = nil
+        var assignment = try XCTUnwrap(data.assignments.first { $0.id == session.assignment_id })
+        assignment.workout_snapshot = session.workout_snapshot
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+        let opened = try decoder.decode(WorkoutSession.self, from: encoder.encode(session))
+        let scheduled = try decoder.decode(Assignment.self, from: encoder.encode(assignment))
+        XCTAssertNil(opened.workout_snapshot.createdAt)
+        XCTAssertEqual(opened.workout_snapshot, scheduled.workout_snapshot)
+        XCTAssertEqual(opened.workout_snapshot.exercises, session.workout_snapshot.exercises)
+        XCTAssertNotNil(opened.workout_snapshot.repeated().createdAt)
+    }
+
     func testCorrectedSetFeedsProgressAndRepeatFromSameSession() throws {
         var data = try TestFixtures.load()
         let session = try XCTUnwrap(data.sessions.first { $0.completed_at != nil })

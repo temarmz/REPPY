@@ -71,7 +71,7 @@ struct ExerciseLibraryScreen: View {
         ReppyPage(back: true, title: "Библиотека упражнений") {
             ReppySearch(text: $search)
             ReppyPicker(title: "Мышечная группа", selection: $muscle) { Text("Все").tag("Все"); ForEach(reppyMuscles, id: \.self) { Text($0).tag($0) } }
-            ReppyLink(title: "Создать упражнение", icon: "plus") { DefinitionFormScreen() }
+            ReppyLink(title: "Создать упражнение", icon: "plus") { DefinitionFormScreen(seedName: search, seedMuscle: muscle) }
             let definitions = store.data.definitions.filter { $0.matchesSearch(search) && (muscle == "Все" || $0.muscle_groups.contains(muscle) || $0.primary_muscle == muscle) }.sorted(by: ExerciseDefinition.ordered)
             if definitions.isEmpty {
                 ReppyEmpty(title: search.isEmpty ? "Библиотека пока пуста" : "Ничего не найдено", message: search.isEmpty ? "Создай первое упражнение, чтобы использовать его в тренировках." : "Измени название в поиске или создай своё упражнение.")
@@ -104,6 +104,11 @@ struct DefinitionFormScreen: View {
     @State private var measureType = MeasureType.reps
     @State private var initialized = false
     @State private var initialDraft: DefinitionDraft?
+    @State private var lastValue: DefinitionDraft?
+    @State private var pendingDraft: DefinitionDraft?
+    @State private var choosingDraft = false
+    @State private var touchedName = false
+    @State private var touchedGroups = false
     private var formValue: DefinitionDraft { DefinitionDraft(id: id, name: name, equipment: equipment, groups: groups, loadMode: loadMode, measureType: measureType) }
     private var definition: ExerciseDefinition {
         let ordered = reppyMuscles.filter { groups.contains($0) }
@@ -113,20 +118,32 @@ struct DefinitionFormScreen: View {
             equipment: trimmedEquipment.isEmpty ? (loadMode == .bodyweight ? "Свой вес" : "Другое") : trimmedEquipment,
             measure_type: measureType, load_mode: loadMode, archived_at: nil)
     }
-    private var validationError: String? { ReppyValidation.definition(definition, definitions: store.data.definitions) }
     private var draftKey: String { "definition:\(original?.id ?? "new")" }
     var body: some View {
-        ReppyPage(back: true, title: "Упражнение") {
-            ReppyCaption(text: original == nil ? "Своё упражнение" : "Изменить упражнение")
-            ReppyCard {
-                ReppyField(title: "Название", text: $name, error: !name.isEmpty && validationError?.contains("название") == true ? validationError : nil, placeholder: "Например: тяга полотенца")
-                ReppyCaption(text: "От 2 до 160 символов")
-                ReppyField(title: "Оборудование", text: $equipment, placeholder: "Например: гантели")
-                ReppyExerciseModes(loadMode: $loadMode, measureType: $measureType, compact: false)
-                ReppyMultiplePicker(title: "Мышечные группы", options: reppyMuscles, selection: $groups)
-                if let validationError, !name.isEmpty, !validationError.contains("название") { ReppyText(text: validationError, tone: .secondary) }
+        let errors = ReppyValidation.definitionErrors(definition, definitions: store.data.definitions)
+        let nameError = touchedName || !name.isEmpty ? errors.first { $0.field == .name }?.message : nil
+        let equipmentError = errors.first { $0.field == .equipment }?.message
+        let groupsError = touchedGroups || (touchedName && !name.isEmpty) ? errors.first { $0.field == .muscles }?.message : nil
+        ScrollViewReader { scroll in
+            ReppyPage(back: true, title: "Упражнение") {
+                ReppyCaption(text: original == nil ? "Своё упражнение" : "Изменить упражнение")
+                ReppyCard {
+                    ReppyField(title: "Название", text: Binding(get: { name }, set: { name = $0; touchedName = true }), error: nameError, placeholder: "Например: тяга полотенца")
+                    if nameError == nil { ReppyCaption(text: "От 2 до 160 символов") }
+                    ReppyField(title: "Оборудование", text: $equipment, error: equipmentError, placeholder: "Например: гантели")
+                        .id("definition-equipment")
+                    ReppyExerciseModes(loadMode: $loadMode, measureType: $measureType, compact: false)
+                    ReppyMultiplePicker(title: "Мышечные группы", options: reppyMuscles,
+                        selection: Binding(get: { groups }, set: { groups = $0; touchedGroups = true }), error: groupsError)
+                }
             }
-        }.reppyFormActions(saveTitle: onSaved == nil ? "Сохранить" : "Сохранить и добавить", disabled: validationError != nil, busy: store.busy, hasChanges: initialDraft != nil && initialDraft != formValue, save: {
+            .onChange(of: equipmentError) { _, error in
+                if error != nil { revealEquipmentError(scroll) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                if equipmentError != nil { revealEquipmentError(scroll) }
+            }
+        }.reppyFormActions(saveTitle: onSaved == nil ? "Сохранить" : "Сохранить и добавить", disabled: !errors.isEmpty || pendingDraft != nil, busy: store.busy, hasChanges: initialDraft != nil && initialDraft != formValue, save: {
                 let definition = self.definition
                 Task { if await store.run({
                     try await store.saveDefinition(definition, isNew: original == nil)
@@ -134,19 +151,59 @@ struct DefinitionFormScreen: View {
                 }) { onSaved?(definition); dismiss() } }
             }, discard: {
                 do { try DraftStorage.remove(account: store.accountKey, key: draftKey); dismiss() } catch { store.present(error) }
-            }).onAppear {
-            guard !initialized else { return }; initialized = true
-            if let original { id = original.id; name = original.name; equipment = original.equipment; groups = Set(original.muscle_groups); loadMode = original.load_mode; measureType = original.measure_type }
-            if original == nil { name = seedName; if reppyMuscles.contains(seedMuscle) { groups = [seedMuscle] } }
-            initialDraft = formValue
-            if let draft: DefinitionDraft = store.restoreDraft(key: draftKey) {
-                id = draft.id; name = draft.name; equipment = draft.equipment; groups = draft.groups; loadMode = draft.loadMode; measureType = draft.measureType
+            })
+            .onAppear(perform: initialize)
+            .onChange(of: formValue) { _, value in
+                guard initialized, pendingDraft == nil, value != lastValue else { return }
+                saveDraft()
             }
-
-        }.onChange(of: [name, equipment, loadMode.rawValue, measureType.rawValue]) { _, _ in saveDraft() }.onChange(of: groups) { _, _ in saveDraft() }
+            .alert("Есть несохранённое упражнение", isPresented: $choosingDraft, presenting: pendingDraft) { draft in
+                Button("Продолжить черновик") { restore(draft); pendingDraft = nil }
+                Button("Начать с поиска", role: .destructive) { pendingDraft = nil; saveDraft() }
+                Button("Отмена", role: .cancel) { dismiss() }
+            } message: { draft in
+                Text("Черновик — " + summary(draft) + ". Поиск — " + summary(formValue) + ". Если начнёшь с поиска, этот черновик будет заменён.")
+            }
     }
+
+    private func revealEquipmentError(_ scroll: ScrollViewProxy) {
+        Task { @MainActor in
+            await Task.yield()
+            scroll.scrollTo("definition-equipment", anchor: .top)
+        }
+    }
+
+    private func summary(_ value: DefinitionDraft) -> String {
+        ([value.name.isEmpty ? "Без названия" : value.name] + value.groups.sorted()).joined(separator: " · ")
+    }
+
+    private func initialize() {
+        guard !initialized else { return }
+        initialized = true
+        if let original {
+            id = original.id; name = original.name; equipment = original.equipment
+            groups = Set(original.muscle_groups); loadMode = original.load_mode; measureType = original.measure_type
+        } else {
+            name = seedName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if reppyMuscles.contains(seedMuscle) { groups = [seedMuscle] }
+        }
+        initialDraft = formValue
+        lastValue = formValue
+        guard let draft: DefinitionDraft = store.restoreDraft(key: draftKey) else { return }
+        if original == nil && ((!name.isEmpty && name != draft.name) || !groups.isSubset(of: draft.groups)) {
+            pendingDraft = draft
+            choosingDraft = true
+        } else { restore(draft) }
+    }
+
+    private func restore(_ draft: DefinitionDraft) {
+        lastValue = draft
+        id = draft.id; name = draft.name; equipment = draft.equipment
+        groups = draft.groups; loadMode = draft.loadMode; measureType = draft.measureType
+    }
+
     private func saveDraft() {
-        guard initialized else { return }
-        do { try DraftStorage.save(DefinitionDraft(id: id, name: name, equipment: equipment, groups: groups, loadMode: loadMode, measureType: measureType), account: store.accountKey, key: draftKey) } catch { store.present(error) }
+        do { try DraftStorage.save(formValue, account: store.accountKey, key: draftKey); lastValue = formValue }
+        catch { store.present(error) }
     }
 }

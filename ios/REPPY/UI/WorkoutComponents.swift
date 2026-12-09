@@ -190,6 +190,7 @@ struct ReppyActiveExerciseCard: View {
     var canDelete = true
     var onNoteChange: (String) -> Void = { _ in }
     @State private var commentOpen = false
+    @State private var addedSet: Int?
     var body: some View {
         ReppyCard {
             ReppyExerciseHeader(exercise: exercise, number: number) {
@@ -208,12 +209,18 @@ struct ReppyActiveExerciseCard: View {
                     SetColumnLabels(loadMode: exercise.loadMode, unit: exercise.unit)
                 }
                 ForEach($results) { $result in
-                    if result.exercise_instance_id == exercise.id { ActiveSetRow(exercise: exercise, result: $result, editingHistory: editingHistory, onChange: {}) }
+                    if result.exercise_instance_id == exercise.id {
+                        ActiveSetRow(exercise: exercise, result: $result, editingHistory: editingHistory, onChange: {})
+                            .revealAddedSet(result.set_number, pending: $addedSet)
+                    }
                 }
                 if !results.contains(where: { $0.exercise_instance_id == exercise.id }) { ReppyCaption(text: "Подходы не заданы") }
             }
             ReppyExerciseFooter(note: Binding(get: { exercise.coachNote ?? "" }, set: { onNoteChange($0) }), commentOpen: $commentOpen,
-                count: exercise.plannedSets.count, canRemove: canRemoveSet, onRemove: onRemoveSet, onAdd: onAddSet)
+                count: exercise.plannedSets.count, canRemove: canRemoveSet, onRemove: onRemoveSet, onAdd: {
+                    addedSet = exercise.plannedSets.count + 1
+                    onAddSet()
+                })
         }
     }
 }
@@ -334,6 +341,32 @@ struct ReppyWorkoutFocus<Destination: View>: View {
             .background(ReppyTheme.focusSurface, in: RoundedRectangle(cornerRadius: ReppyMetrics.cardRadius))
     }
 }
+private struct AddedSetVisibility: ViewModifier {
+    @Environment(\.revealWorkoutTarget) private var reveal
+    @State private var scrollID = UUID()
+    let number: Int
+    @Binding var pending: Int?
+
+    func body(content: Content) -> some View {
+        content.workoutScrollTarget(scrollID)
+            .onAppear {
+                guard pending == number else { return }
+                Task { @MainActor in
+                    await Task.yield()
+                    guard pending == number else { return }
+                    pending = nil
+                    reveal(scrollID)
+                }
+            }
+    }
+}
+
+extension View {
+    func revealAddedSet(_ number: Int, pending: Binding<Int?>) -> some View {
+        modifier(AddedSetVisibility(number: number, pending: pending))
+    }
+}
+
 struct PlanSetRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     var number: Int

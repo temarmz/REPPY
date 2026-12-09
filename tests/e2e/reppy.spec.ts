@@ -223,7 +223,9 @@ test('светлая тема переключается из профиля, с
     setCountGroup.locator(':scope > span').boundingBox(),
     setCountGroup.getByRole('button', { name: 'Удалить последний подход — Жим лёжа' }).boundingBox(),
   ]);
-  expect(Math.round((removeSetBox?.x ?? 0) - ((setCountLabelBox?.x ?? 0) + (setCountLabelBox?.width ?? 0)))).toBeLessThanOrEqual(9);
+  await expect(setCountGroup).toHaveCSS('justify-content', 'space-between');
+  expect(removeSetBox!.x - (setCountLabelBox!.x + setCountLabelBox!.width)).toBeGreaterThanOrEqual(8);
+  expect(Math.abs((removeSetBox!.y + removeSetBox!.height / 2) - (setCountLabelBox!.y + setCountLabelBox!.height / 2))).toBeLessThanOrEqual(2);
   await expect(firstPlanExercise.locator('.active-exercise-footer-actions')).toHaveCSS('border-top-width', '0px');
   await expect(page.getByRole('button', { name: 'Добавить упражнение' }).locator('.ui-icon')).toBeVisible();
   await firstPlanExercise.getByRole('button', { name: 'Как выполнять — Жим лёжа' }).click();
@@ -1066,8 +1068,9 @@ test('тренер ведёт занятие, правит его в момен�
   expect(new Set(controlHeights).size).toBe(1);
   const commentBox = await squatCard.getByRole('button', { name: 'Добавить комментарий' }).boundingBox();
   const setsBox = await squatCard.getByRole('group', { name: 'Подходы — Приседания' }).boundingBox();
-  expect(commentBox && setsBox && Math.abs(commentBox.y - setsBox.y)).toBeLessThanOrEqual(2);
-  expect(setsBox && commentBox && setsBox.x - (commentBox.x + commentBox.width)).toBeGreaterThanOrEqual(8);
+  expect(Math.abs(commentBox!.x - setsBox!.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(commentBox!.width - setsBox!.width)).toBeLessThanOrEqual(2);
+  expect(setsBox!.y - (commentBox!.y + commentBox!.height)).toBeGreaterThanOrEqual(8);
   await expect(page.getByRole('button', { name: 'Добавить упражнение' })).toBeVisible();
   await expect(squatCard.locator('.active-comment-field')).toHaveCount(0);
   await squatCard.getByRole('button', { name: 'Добавить комментарий' }).click();

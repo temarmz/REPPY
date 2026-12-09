@@ -459,10 +459,10 @@ test('помесячная шкала разделяет соседние мес
     await expect(panel.locator('.progress-point-marker')).toHaveCount(3);
     const [jan, nov, dec] = await panel.locator('.progress-point-hitarea').evaluateAll(nodes => nodes.map(node => Number(node.getAttribute('cx'))));
     expect((dec - nov) / (dec - jan)).toBeCloseTo(30 / 334, 5);
-    await expect(panel.getByRole('button').nth(1)).toHaveAccessibleName(/30\.11\.2026 · 21:45/);
+    await expect(panel.getByRole('button').nth(1)).toHaveAccessibleName(/30\.11\.2026 · Завершено\sв\s21:45/);
   }
   await chart.getByRole('button', { name: 'Предыдущее занятие' }).click();
-  await expect(chart.locator('.progress-selected-date')).toHaveText('30.11.2026 · 21:45');
+  await expect(chart.locator('.progress-selected-date')).toHaveText('30.11.2026 · Завершено в 21:45');
 });
 
 test('monthly progress shows the exact selected workout date and time', async ({ page }) => {
@@ -470,7 +470,7 @@ test('monthly progress shows the exact selected workout date and time', async ({
   await progressSection(page).getByRole('button', { name: /Жим лёжа/ }).click();
   await expect(page.getByText('По месяцам · последнее занятие месяца')).toBeVisible();
   const date = page.locator('.progress-selected-date');
-  await expect(date).toHaveText(/\d{2}\.\d{2}\.\d{4} · \d{2}:\d{2}/);
+  await expect(date).toHaveText(/\d{2}\.\d{2}\.\d{4} · Завершено\sв\s\d{2}:\d{2}/);
   const latest = await date.textContent();
   await page.getByRole('button', { name: 'Предыдущее занятие' }).click();
   await expect(date).not.toHaveText(latest!);

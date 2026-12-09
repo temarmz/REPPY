@@ -284,24 +284,56 @@ export function createSupabaseRepository(
     }
   }
 
-  async function load(options?: { accept?: () => boolean }): Promise<DemoState> {
+  // The progress RPC commits the snapshot, set rows and revision together.
+  // PostgREST reads (including paginated ones) do not share that transaction.
+  // Never publish a mixed read or use it as the base for a subsequent write.
+  async function stableRead<T>(read: () => Promise<T | undefined>): Promise<T> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const value = await read();
+      if (value !== undefined) return value;
+    }
+    throw new ReppyConflictError('Тренировка меняется на другом устройстве. Загрузи актуальные данные.');
+  }
+
+  function readResults(sessionId?: string) {
+    const query = client.from('set_results').select('session_id, exercise_instance_id, set_number, actual_reps, actual_weight, completed');
+    return allRows(sessionId ? query.eq('session_id', sessionId) : query, 'session_id,exercise_instance_id,set_number');
+  }
+
+  async function readAccount() {
+    const sessionsResult = await allRows(client.from('workout_sessions').select('id, assignment_id, workout_snapshot, recorded_by_role, started_at, completed_at, mood, comment, charge_status, auto_completed, revision'));
+    throwIfError(sessionsResult);
+    const sessions = (sessionsResult.data ?? []) as SessionRow[];
+    const revisions = new Map(sessions.map(session => [session.id, session.revision]));
     const subscriptionsQuery = profile.role === 'trainer'
       ? allRows(client.rpc('get_trainer_subscription_entries'))
       : allRows(client.from('subscription_entries').select('id, relationship_id, kind, lesson_delta, occurred_at, created_at, updated_at, amount_rub, payment_method, comment, session_id, workout_name, revision'));
-    const [relationshipsResult, studentsResult, assignmentsResult, sessionsResult, resultsResult, subscriptionsResult, definitionsResult, profilesResult] = await Promise.all([
+    const [relationshipsResult, studentsResult, assignmentsResult, resultsResult, subscriptionsResult, definitionsResult, profilesResult] = await Promise.all([
       allRows(client.from('trainer_student_relationships').select('id, trainer_id, student_id, status, color, updated_at')),
       allRows(client.from('students').select('id, account_id, name, phone, height_cm, weight_kg, gender, contraindications, updated_at')),
       allRows(client.from('assignments').select('id, relationship_id, assigned_at, scheduled_for, scheduled_time, format, status, workout_snapshot, repeated_from_assignment_id, reschedule_scheduled_for, reschedule_scheduled_time, reschedule_requested_at, revision')),
-      allRows(client.from('workout_sessions').select('id, assignment_id, workout_snapshot, recorded_by_role, started_at, completed_at, mood, comment, charge_status, auto_completed, revision')),
-      allRows(client.from('set_results').select('session_id, exercise_instance_id, set_number, actual_reps, actual_weight, completed'), 'session_id,exercise_instance_id,set_number'),
+      readResults(),
       subscriptionsQuery,
       allRows(client.from('exercise_definitions').select('id, slug, owner_id, name, primary_muscle, muscle_groups, equipment, measure_type, load_mode, archived_at')),
       allRows(client.from('profiles').select('id, display_name')),
     ]);
-    for (const result of [relationshipsResult, studentsResult, assignmentsResult, sessionsResult, resultsResult, subscriptionsResult, definitionsResult, profilesResult]) {
+    for (const result of [relationshipsResult, studentsResult, assignmentsResult, resultsResult, subscriptionsResult, definitionsResult, profilesResult]) {
       throwIfError(result);
     }
 
+    const check = await allRows(client.from('workout_sessions').select('id, revision'));
+    throwIfError(check);
+    const current = (check.data ?? []) as Pick<SessionRow, 'id' | 'revision'>[];
+    if (revisions.size !== sessions.length || current.length !== revisions.size) return;
+    for (const row of current) {
+      if (!revisions.has(row.id) || revisions.get(row.id) !== row.revision) return;
+      revisions.delete(row.id); // A shifting page boundary can duplicate an id.
+    }
+    return { relationshipsResult, studentsResult, assignmentsResult, sessionsResult, resultsResult, subscriptionsResult, definitionsResult, profilesResult };
+  }
+
+  async function load(options?: { accept?: () => boolean }): Promise<DemoState> {
+    const { relationshipsResult, studentsResult, assignmentsResult, sessionsResult, resultsResult, subscriptionsResult, definitionsResult, profilesResult } = await stableRead(readAccount);
     const relationships = (relationshipsResult.data ?? []) as RelationshipRow[];
     const studentRows = (studentsResult.data ?? []) as StudentRow[];
     const assignmentRows = (assignmentsResult.data ?? []) as AssignmentRow[];
@@ -611,33 +643,51 @@ export function createSupabaseRepository(
   type ProgressPayload = ReturnType<typeof progressPayload>;
   const progressBases = new Map<string, { local: ProgressPayload; remote: ProgressPayload }>();
 
+  function readProgress(sessionId: string, started?: SessionRow) {
+    return stableRead(async () => {
+      let row = started;
+      started = undefined;
+      if (!row) {
+        const response = await client.from('workout_sessions').select('revision, workout_snapshot, completed_at').eq('id', sessionId).single();
+        throwIfError(response);
+        if (!response.data) throw revisionConflict('Тренировка');
+        row = response.data as SessionRow;
+      }
+      const revision = row.revision;
+      const results = await readResults(sessionId);
+      throwIfError(results);
+      const check = await client.from('workout_sessions').select('revision').eq('id', sessionId).single();
+      throwIfError(check);
+      if (check.data?.revision !== revision) return;
+      const payload: ProgressPayload = { snapshot: row.workout_snapshot,
+        results: ((results.data ?? []) as ResultRow[]).map(result => ({ exerciseInstanceId: result.exercise_instance_id,
+          setNumber: result.set_number, actualReps: result.actual_reps, actualWeight: Number(result.actual_weight), completed: result.completed })) };
+      return { revision, payload, completedAt: row.completed_at };
+    });
+  }
+
   async function saveProgress(session: WorkoutSession) {
     const sessionId = getRemoteId(remoteSessionId, session.id);
     const baseline = progressBases.get(session.id);
     let observed: { revision: number; payload: ProgressPayload } | undefined;
     const uncertain = uncertainProgress.get(session.id);
     if (uncertain) {
-      const remote = await client.from('workout_sessions').select('revision, workout_snapshot, completed_at').eq('id', sessionId).single();
-      throwIfError(remote);
-      const results = await client.from('set_results').select('exercise_instance_id, set_number, actual_reps, actual_weight, completed').eq('session_id', sessionId);
-      throwIfError(results);
-      if (!remote.data) throw new Error('Не удалось проверить сохранение тренировки.');
-      const saved = (results.data as ResultRow[]).map((row) => ({ exerciseInstanceId: row.exercise_instance_id,
-        setNumber: row.set_number, actualReps: row.actual_reps, actualWeight: Number(row.actual_weight), completed: row.completed }));
+      const remote = await readProgress(sessionId);
+      const saved = remote.payload.results;
       const sorted = (rows: typeof saved) => [...rows].sort((a, b) => a.exerciseInstanceId.localeCompare(b.exerciseInstanceId) || a.setNumber - b.setNumber);
-      if (remote.data.revision > uncertain.revision
-        && canonicalJson(remote.data.workout_snapshot) === canonicalJson(uncertain.snapshot)
+      if (remote.revision > uncertain.revision
+        && canonicalJson(remote.payload.snapshot) === canonicalJson(uncertain.snapshot)
         && canonicalJson(sorted(saved)) === canonicalJson(sorted(uncertain.results))) {
         // Server committed, but its response was lost. Acknowledge the original
         // queued write instead of sending it again or reporting a false conflict.
-        sessionRevision.set(session.id, remote.data.revision);
+        sessionRevision.set(session.id, remote.revision);
         progressBases.set(session.id, { local: clone(progressPayload(session)), remote: { snapshot: clone(uncertain.snapshot), results: clone(uncertain.results) } });
         uncertainProgress.delete(session.id);
         return;
       }
-      if (remote.data.revision !== uncertain.revision) {
-        if (!baseline || remote.data.completed_at) throw revisionConflict('Тренировка');
-        observed = { revision: remote.data.revision, payload: { snapshot: remote.data.workout_snapshot as Workout, results: saved } };
+      if (remote.revision !== uncertain.revision) {
+        if (!baseline || remote.completedAt) throw revisionConflict('Тренировка');
+        observed = remote;
       }
     }
     const local = progressPayload(session);
@@ -656,18 +706,10 @@ export function createSupabaseRepository(
       } catch (reason) {
         if (isTransientPersistenceError(reason)) uncertainProgress.set(session.id, attempt);
         if (!(reason instanceof ReppyConflictError) || !baseline || retry >= 2) throw reason;
-        // Read the revision BEFORE the results. Any intervening write then fails
-        // the next CAS instead of letting a mixed snapshot overwrite newer data.
-        const row = await client.from('workout_sessions').select('revision, workout_snapshot, completed_at').eq('id', sessionId).single();
-        throwIfError(row);
-        if (!row.data || row.data.completed_at) throw reason;
-        const results = await client.from('set_results').select('exercise_instance_id, set_number, actual_reps, actual_weight, completed').eq('session_id', sessionId);
-        throwIfError(results);
-        const remote = { snapshot: row.data.workout_snapshot as Workout,
-          results: (results.data as ResultRow[]).map(result => ({ exerciseInstanceId: result.exercise_instance_id,
-            setNumber: result.set_number, actualReps: result.actual_reps, actualWeight: Number(result.actual_weight), completed: result.completed })) };
-        payload = mergeProgress(baseline.local, local, remote);
-        revision = row.data.revision;
+        const remote = await readProgress(sessionId);
+        if (remote.completedAt) throw reason;
+        payload = mergeProgress(baseline.local, local, remote.payload);
+        revision = remote.revision;
       }
     }
   }
@@ -833,16 +875,11 @@ export function createSupabaseRepository(
       });
       throwIfError(started);
       const saved = started.data as SessionRow;
+      const remote = await readProgress(saved.id, saved);
+      if (remote.completedAt) throw revisionConflict('Тренировка');
       remoteSessionId.set(session.id, saved.id);
-      sessionRevision.set(session.id, saved.revision);
-      const results = await client.from('set_results').select('exercise_instance_id, set_number, actual_reps, actual_weight, completed').eq('session_id', saved.id);
-      throwIfError(results);
-      progressBases.set(session.id, { local: clone(progressPayload(session)), remote: {
-        snapshot: clone(saved.workout_snapshot), results: (results.data as ResultRow[]).map(result => ({
-          exerciseInstanceId: result.exercise_instance_id, setNumber: result.set_number,
-          actualReps: result.actual_reps, actualWeight: Number(result.actual_weight), completed: result.completed,
-        })),
-      } });
+      sessionRevision.set(session.id, remote.revision);
+      progressBases.set(session.id, { local: clone(progressPayload(session)), remote: clone(remote.payload) });
     } else if (command.type === 'session.progress') {
       const session = state.sessions.find((item) => item.id === command.sessionId);
       if (!session) throw new Error('Сессия не найдена.');

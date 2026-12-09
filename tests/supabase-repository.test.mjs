@@ -34,7 +34,9 @@ function assignedWorkoutClient({ active = false } = {}) {
   const client = {
     from(table) {
       return {
-        select: () => Object.assign(Promise.resolve({ data: tables[table], error: null }), { eq: () => Promise.resolve({ data: tables[table], error: null }) }),
+        select: () => Object.assign(Promise.resolve({ data: tables[table], error: null }), { eq: () => table === 'workout_sessions'
+          ? { single: async () => ({ data: tables[table][0], error: null }) }
+          : Promise.resolve({ data: tables[table], error: null }) }),
         insert: async () => { throw new Error(`Unexpected insert into ${table}`); },
       };
     },
@@ -44,7 +46,9 @@ function assignedWorkoutClient({ active = false } = {}) {
         tables.set_results = workout.exercises.flatMap(exercise => exercise.plannedSets.map((plan, index) => ({
           exercise_instance_id: exercise.id, set_number: index + 1, actual_reps: plan.targetReps, actual_weight: plan.targetWeight, completed: false,
         })));
-        return { data: { id: payload.p_session_id, revision: 1, workout_snapshot: workout }, error: null };
+        const session = { id: payload.p_session_id, revision: 1, workout_snapshot: workout };
+        tables.workout_sessions.push(session);
+        return { data: session, error: null };
       }
       return { data: { id: payload.p_session_id, revision: calls.length + 1 }, error: null };
     },
@@ -587,4 +591,90 @@ test('HTTP 409 revision conflicts merge without being treated as network retries
   await f.repository.execute({ type: 'session.progress', sessionId: data.sessions[0].id }, data);
   assert.equal(f.tables.set_results[0].completed, true);
   assert.equal(f.row.workout_snapshot.exercises[0].coachNote, 'Remote note');
+});
+
+// Simulate one iOS transaction landing between the two independent HTTP reads.
+function onResultRead(f, update) {
+  const from = f.client.from;
+  let reads = 0;
+  f.client.from = table => {
+    if (table === 'set_results') update(++reads);
+    return from(table);
+  };
+  return () => reads;
+}
+
+test('account reload retries a torn session and keeps the accepted iOS values on the next web save', async () => {
+  const f = concurrentProgressFixture();
+  const reads = onResultRead(f, count => {
+    if (count !== 1) return;
+    f.row.revision++;
+    f.row.workout_snapshot.exercises[0].coachNote = 'iOS';
+    f.tables.set_results[0].actual_weight = 37.5;
+  });
+  const data = await f.repository.load();
+  assert.equal(reads(), 2);
+  const session = data.sessions[0];
+  assert.equal(session.workoutSnapshot.exercises[0].coachNote, 'iOS');
+  assert.equal(session.results[0].actualWeight, 37.5);
+  session.results[1].actualReps = 12;
+  await f.repository.execute({ type: 'session.progress', sessionId: session.id }, data);
+  assert.equal(f.calls[0].payload.p_expected_revision, 2);
+  assert.equal(f.tables.set_results[0].actual_weight, 37.5);
+  assert.equal(f.tables.set_results[1].actual_reps, 12);
+});
+
+test('a session archived during a read is not returned with stale results', async () => {
+  const f = concurrentProgressFixture();
+  const reads = onResultRead(f, () => {
+    f.tables.workout_sessions = [];
+    f.tables.set_results = [];
+    f.tables.assignments = [];
+  });
+  const data = await f.repository.load();
+  assert.equal(reads(), 2);
+  assert.deepEqual(data.sessions, []);
+  assert.deepEqual(data.assignments, []);
+});
+
+test('continued iOS edits stop a reload after three reads and preserve the original CAS base', async () => {
+  const f = concurrentProgressFixture();
+  const data = await f.repository.load();
+  const reads = onResultRead(f, count => {
+    if (count <= 3) {
+      f.row.revision++;
+      f.tables.set_results[0].actual_weight += 5;
+    }
+  });
+  await assert.rejects(f.repository.load(), { code: 'REPPY_CONFLICT' });
+  assert.equal(reads(), 3);
+  assert.equal(f.calls.length, 0);
+  data.sessions[0].results[0].actualWeight = 42;
+  await assert.rejects(f.repository.execute({ type: 'session.progress', sessionId: f.row.id }, data), { code: 'REPPY_CONFLICT' });
+  assert.equal(f.calls[0].payload.p_expected_revision, 1);
+  assert.equal(f.tables.set_results[0].actual_weight, 55);
+});
+
+test('joining an active session rechecks the RPC revision before accepting its results', async () => {
+  const f = concurrentProgressFixture();
+  const data = await f.repository.load();
+  const local = createWorkoutSession(data.assignments[0], data.assignments[0].workoutSnapshot, 'student');
+  data.sessions = [local];
+  const save = f.client.rpc;
+  f.client.rpc = async (name, payload) => name === 'start_workout_session_with_id'
+    ? { data: structuredClone(f.row), error: null } : save(name, payload);
+  const reads = onResultRead(f, count => {
+    if (count !== 1) return;
+    f.row.revision++;
+    f.row.workout_snapshot.exercises[0].coachNote = 'iOS';
+    f.tables.set_results[0].actual_weight = 57.5;
+  });
+  await f.repository.execute({ type: 'session.start', session: local }, data);
+  assert.equal(reads(), 2);
+  local.results[1].actualReps = 12;
+  await f.repository.execute({ type: 'session.progress', sessionId: local.id }, data);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].payload.p_expected_revision, 2);
+  assert.equal(f.row.workout_snapshot.exercises[0].coachNote, 'iOS');
+  assert.equal(f.tables.set_results[0].actual_weight, 57.5);
 });

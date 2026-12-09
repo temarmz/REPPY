@@ -85,7 +85,7 @@ public struct Workout: Codable, Identifiable, Equatable, ReppySendable {
     public var id: String
     public var name: String
     public var exercises: [WorkoutExercise]
-    public var createdAt: String
+    public var createdAt: String?
     public var updatedAt: String?
     public init(name: String = "Новая тренировка", exercises: [WorkoutExercise] = []) {
         id = UUID().uuidString.lowercased(); self.name = name; self.exercises = exercises
@@ -281,14 +281,26 @@ public enum ReppyDate {
     }
 }
 public enum ReppyValidation {
-    public static func definition(_ definition: ExerciseDefinition, definitions: [ExerciseDefinition]) -> String? {
+    public enum DefinitionField { case name, equipment, muscles }
+
+    public static func definitionErrors(_ definition: ExerciseDefinition, definitions: [ExerciseDefinition]) -> [(field: DefinitionField, message: String)] {
+        var issues: [(DefinitionField, String)] = []
         let name = definition.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !(2...160).contains(name.unicodeScalars.count) { return "Укажи название длиной от 2 до 160 символов." }
+        let validName = (2...160).contains(name.unicodeScalars.count)
+        if !validName { issues.append((.name, "Укажи название длиной от 2 до 160 символов.")) }
         let equipment = definition.equipment.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !equipment.isEmpty && !(2...100).contains(equipment.unicodeScalars.count) { return "Укажи оборудование длиной от 2 до 100 символов или оставь поле пустым." }
-        if definition.muscle_groups.isEmpty { return "Выбери хотя бы одну группу мышц." }
-        if definitions.contains(where: { $0.id != definition.id && $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(with: Locale(identifier: "ru_RU")) == name.lowercased(with: Locale(identifier: "ru_RU")) }) { return "Упражнение с таким названием уже есть." }
-        return nil
+        if !equipment.isEmpty && !(2...100).contains(equipment.unicodeScalars.count) {
+            issues.append((.equipment, "Укажи оборудование длиной от 2 до 100 символов или оставь поле пустым."))
+        }
+        if definition.muscle_groups.isEmpty { issues.append((.muscles, "Выбери хотя бы одну группу мышц.")) }
+        if validName && definitions.contains(where: { $0.id != definition.id && $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(with: Locale(identifier: "ru_RU")) == name.lowercased(with: Locale(identifier: "ru_RU")) }) {
+            issues.append((.name, "Упражнение с таким названием уже есть."))
+        }
+        return issues
+    }
+
+    public static func definition(_ definition: ExerciseDefinition, definitions: [ExerciseDefinition]) -> String? {
+        definitionErrors(definition, definitions: definitions).first?.message
     }
     public static func student(_ student: Student) -> String? {
         let name = student.name.trimmingCharacters(in: .whitespacesAndNewlines)

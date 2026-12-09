@@ -1,6 +1,162 @@
 import XCTest
 
 final class ScreenAuditTests: XCTestCase {
+    @MainActor func testLibraryPrefillAndEquipmentError() {
+        for theme in ["light", "dark"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--demo-trainer", "-appearance", theme, "--audit-screen", "library", "--audit-namespace", UUID().uuidString]
+            app.launch()
+            let search = app.textFields["Поиск"]
+            XCTAssertTrue(search.waitForExistence(timeout: 12))
+            let muscle = app.buttons["Мышечная группа"].firstMatch
+            muscle.tap()
+            app.buttons["Спина"].firstMatch.tap()
+            search.tap(); search.typeText("Проверка поиска")
+            app.buttons["dismiss-keyboard"].firstMatch.tap()
+            app.buttons["Создать упражнение"].firstMatch.tap()
+            let name = app.textFields["Название"], equipment = app.textFields["Оборудование"]
+            XCTAssertTrue(name.waitForExistence(timeout: 5))
+            XCTAssertEqual(name.value as? String, "Проверка поиска")
+            XCTAssertTrue(app.staticTexts["Спина"].exists)
+            XCTAssertTrue(app.buttons["Сохранить"].firstMatch.isEnabled)
+            capture(app, "library-seed-" + theme)
+            equipment.tap(); equipment.typeText("А")
+            let error = app.staticTexts["Укажи оборудование длиной от 2 до 100 символов или оставь поле пустым."]
+            XCTAssertTrue(error.waitForExistence(timeout: 4))
+            XCTAssertGreaterThan(error.frame.minY, equipment.frame.maxY)
+            XCTAssertLessThan(error.frame.maxY, app.staticTexts["Нагрузка"].firstMatch.frame.minY)
+            XCTAssertFalse(app.buttons["Сохранить"].firstMatch.isEnabled)
+            capture(app, "library-equipment-" + theme)
+            XCTAssertLessThan(error.frame.maxY, app.buttons["dismiss-keyboard"].firstMatch.frame.minY)
+            equipment.typeText("б")
+            XCTAssertFalse(error.exists)
+            app.terminate()
+            app.launch()
+            XCTAssertTrue(search.waitForExistence(timeout: 12))
+            search.tap(); search.typeText("Другое упражнение")
+            app.buttons["dismiss-keyboard"].firstMatch.tap()
+            let create = app.buttons["Создать упражнение"].firstMatch
+            create.tap()
+            let resume = app.buttons["Продолжить черновик"]
+            XCTAssertTrue(resume.waitForExistence(timeout: 5))
+            capture(app, "library-draft-choice-" + theme)
+            app.buttons["Отмена"].firstMatch.tap()
+            XCTAssertTrue(create.waitForExistence(timeout: 5)); create.tap()
+            XCTAssertTrue(resume.waitForExistence(timeout: 5))
+            if theme == "light" {
+                resume.tap()
+                XCTAssertEqual(name.value as? String, "Проверка поиска")
+                XCTAssertEqual(equipment.value as? String, "Аб")
+            } else {
+                app.buttons["Начать с поиска"].tap()
+                XCTAssertEqual(name.value as? String, "Другое упражнение")
+                XCTAssertFalse(app.buttons["Сохранить"].firstMatch.isEnabled)
+                XCTAssertFalse(app.staticTexts["Спина"].exists)
+            }
+            app.terminate()
+        }
+    }
+
+    @MainActor func testRecoveryBannerReadsAndCloses() {
+        for theme in ["light", "dark"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--demo-trainer", "-appearance", theme, "--audit-screen", "error", "--audit-namespace", UUID().uuidString]
+            app.launch()
+            let check = app.buttons["Сверить данные"].firstMatch
+            XCTAssertTrue(check.waitForExistence(timeout: 15))
+            let add = app.buttons["Назначить тренировку"].firstMatch
+            XCTAssertTrue(add.isHittable)
+            XCTAssertLessThan(check.frame.maxY, add.frame.minY)
+            capture(app, "recovery-" + theme)
+            if theme == "light" { check.tap() } else { app.buttons["Закрыть сообщение"].firstMatch.tap() }
+            XCTAssertTrue(check.waitForNonExistence(timeout: 4))
+            XCTAssertTrue(add.isHittable)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testOpenWebSessionWithOlderLocalRevision() {
+        for kind in ["same", "changed"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--demo-trainer", "--audit-screen", "active", "--audit-namespace", UUID().uuidString]
+            app.launchEnvironment["REPPY_AUDIT_WEB_DRAFT"] = kind
+            app.launch()
+            defer { app.terminate() }
+            XCTAssertTrue(app.buttons["Добавить подход"].firstMatch.waitForExistence(timeout: 12))
+            let resolve = app.buttons["Загрузить актуальную тренировку"]
+            if kind == "changed" {
+                XCTAssertTrue(resolve.waitForExistence(timeout: 3))
+                resolve.tap()
+                app.buttons["Загрузить данные сервера"].firstMatch.tap()
+                XCTAssertTrue(resolve.waitForNonExistence(timeout: 5))
+            }
+            XCTAssertFalse(resolve.exists)
+            XCTAssertFalse(app.buttons["Загрузить актуальные данные"].exists)
+            XCTAssertTrue(app.staticTexts["Сохранено"].firstMatch.waitForExistence(timeout: 3))
+        }
+    }
+
+    @MainActor func testAddedSetAndFocusedFields() {
+        for (role, route, theme) in [("student", "active", "dark"), ("trainer", "editor", "light"),
+                                     ("trainer", "active", "light"), ("student", "structure", "light"),
+                                     ("trainer", "result", "dark")] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--demo-" + role, "-appearance", theme, "--audit-screen", route, "--audit-namespace", UUID().uuidString]
+            app.launch()
+            defer { app.terminate() }
+            if route == "result" {
+                let edit = app.buttons["Исправить результат"]
+                for _ in 0..<8 { if edit.isHittable { break }; app.swipeUp(velocity: .slow) }
+                XCTAssertTrue(edit.waitForExistence(timeout: 8))
+                edit.tap()
+            }
+            let add = app.buttons.matching(NSPredicate(format: "label == %@", "Добавить подход")).firstMatch
+            XCTAssertTrue(add.waitForExistence(timeout: 12))
+            for _ in 0..<12 {
+                if add.isHittable && add.frame.maxY < app.frame.maxY - 56 { break }
+                app.swipeUp(velocity: .slow)
+            }
+            XCTAssertTrue(add.isHittable)
+            let plan = route == "editor" || route == "structure"
+            let prefix = plan ? "Вес подхода " : "Фактический вес подхода "
+            let weights = app.textFields.matching(NSPredicate(format: "label BEGINSWITH %@", prefix))
+            let count = weights.allElementsBoundByIndex.filter { $0.frame.minY < add.frame.minY }.count
+            XCTAssertGreaterThan(count, 0)
+            add.tap()
+            let name = "sets-" + role + "-" + route
+            let reps = app.textFields[plan ? "Подход \(count + 1), повторы" : "Фактически, повторы, подход \(count + 1)"].firstMatch
+            let weight = app.textFields[prefix + "\(count + 1), кг"].firstMatch
+            XCTAssertTrue(reps.waitForExistence(timeout: 5))
+            XCTAssertTrue(weight.exists)
+            XCTAssertFalse(app.keyboards.firstMatch.exists)
+            let tabs = app.tabBars.firstMatch
+            let bottom = tabs.exists && tabs.isHittable ? tabs.frame.minY : app.frame.maxY
+            capture(app, name + "-added")
+            for field in [reps, weight] {
+                XCTAssertGreaterThanOrEqual(field.frame.minY, app.navigationBars.allElementsBoundByIndex.last?.frame.maxY ?? 0)
+                XCTAssertLessThanOrEqual(field.frame.maxY, bottom)
+                XCTAssertTrue(field.isHittable)
+            }
+            for (field, suffix) in [(reps, "reps"), (weight, "weight")] {
+                let center = CGVector(dx: field.frame.midX, dy: field.frame.midY)
+                app.coordinate(withNormalizedOffset: .zero).withOffset(center).tap()
+                field.typeText(suffix == "reps" ? "9" : "75,5")
+                let toolbar = app.buttons["dismiss-keyboard"].firstMatch
+                let keyboard = app.keyboards.firstMatch
+                XCTAssertTrue(keyboard.keys["1"].waitForExistence(timeout: 5))
+                XCTAssertTrue(toolbar.waitForExistence(timeout: 5))
+                capture(app, name + "-" + suffix)
+                XCTAssertTrue(field.isHittable)
+                XCTAssertLessThanOrEqual(field.frame.maxY, toolbar.frame.minY - 12, name + " " + suffix)
+                XCTAssertGreaterThanOrEqual(field.frame.minY, app.navigationBars.allElementsBoundByIndex.last?.frame.maxY ?? 0)
+                XCTAssertEqual(field.value as? String, suffix == "reps" ? "9" : "75,5")
+            }
+            app.buttons["dismiss-keyboard"].firstMatch.tap()
+            XCTAssertEqual(reps.value as? String, "9")
+            XCTAssertEqual(weight.value as? String, "75,5")
+        }
+    }
+
     @MainActor func testDefinitionRulesAndDraftParity() {
         for theme in ["light", "dark"] {
             let app = XCUIApplication()

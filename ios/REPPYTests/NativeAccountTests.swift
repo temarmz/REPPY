@@ -83,16 +83,28 @@ private final class StartTestServer {
     private let lock = NSLock()
     private var failRead = true
     private let snapshot: Any
+    private var firstSnapshot: Any?
+    private var missingSets = false
     private let results: Any
-    init(session: WorkoutSession, results: [SetResult]) throws {
+    init(session: WorkoutSession, results: [SetResult], failRead: Bool = true, first: WorkoutSession? = nil, missingSets: Bool = false) throws {
+        self.missingSets = missingSets
+        firstSnapshot = try first.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }
+        self.failRead = failRead
         snapshot = try JSONSerialization.jsonObject(with: JSONEncoder().encode(session))
         self.results = try JSONSerialization.jsonObject(with: JSONEncoder().encode(results))
     }
     func handle(_ stub: NativeHTTPStub) {
-        if stub.request.url?.path == "/rest/v1/rpc/start_workout_session_with_id" { stub.respond(snapshot); return }
+        if stub.request.url?.path == "/rest/v1/workout_sessions" {
+            lock.lock(); let response = firstSnapshot ?? snapshot; firstSnapshot = nil; lock.unlock()
+            stub.respond([response]); return
+        }
+        if stub.request.url?.path == "/rest/v1/rpc/start_workout_session_with_id" {
+            lock.lock(); missingSets = false; lock.unlock()
+            stub.respond(snapshot); return
+        }
         if stub.request.url?.path == "/rest/v1/set_results" {
-            lock.lock(); let failing = failRead; failRead = false; lock.unlock()
-            if failing { stub.fail(URLError(.networkConnectionLost)) } else { stub.respond(results) }
+            lock.lock(); let failing = failRead; failRead = false; let missing = missingSets; lock.unlock()
+            if failing { stub.fail(URLError(.networkConnectionLost)) } else { stub.respond(missing ? [] : results) }
             return
         }
         stub.fail(URLError(.unsupportedURL))
@@ -135,6 +147,22 @@ private final class NotesTestServer {
 }
 
 @MainActor final class NativeAccountTests: XCTestCase {
+    func testWebRevisionOnlyDiscardsAnIdenticalDraft() throws {
+        let data = try nativeSnapshotFixture()
+        var session = try XCTUnwrap(data.sessions.first { data.sessionResults($0.id).count > 1 })
+        session.completed_at = nil
+        let results = data.sessionResults(session.id)
+        var draft = SessionDraft(session: session, workout: session.workout_snapshot, results: results.reversed())
+        session.revision += 1
+        XCTAssertTrue(draft.matches(session, results: results))
+        XCTAssertFalse(draft.matches(session, results: Array(results.dropLast())))
+        draft.results[0].actual_reps += 1
+        XCTAssertFalse(draft.matches(session, results: results))
+        draft.results = results
+        draft.workout.name += "!"
+        XCTAssertFalse(draft.matches(session, results: results))
+    }
+
     func testDiagnosticExportCorrelatesFailureWithoutLoggingPayloadOrToken() async throws {
         let serverID = UUID().uuidString.lowercased()
         NativeHTTPStub.configure { stub in
@@ -194,6 +222,80 @@ private final class NotesTestServer {
         try? DraftStorage.remove(account: account, key: "personal-notes")
         try? DraftStorage.remove(account: account, key: "notes-range")
     }
+    func testRecoveryReadsOnlyAndKeepsDraftAcrossRepeatedFailure() async throws {
+        let (store, notes, account, transport) = try fixture(NotesTestServer())
+        let key = "definition:new"
+        defer {
+            try? DraftStorage.remove(account: account, key: key)
+            cleanup(notes, account, transport)
+        }
+        try DraftStorage.save("Тяга с полотенцем", account: account, key: key)
+        store.present(URLError(.networkConnectionLost))
+        NativeHTTPStub.configure { stub in
+            XCTAssertEqual(stub.request.httpMethod, "GET")
+            stub.fail(URLError(.notConnectedToInternet))
+        }
+        await store.reload()
+        XCTAssertNotNil(store.error)
+        XCTAssertEqual(try DraftStorage.load(account: account, key: key) as String?, "Тяга с полотенцем")
+
+        let sample = try nativeSnapshotFixture()
+        let server = try SnapshotTestServer(data: sample) {}
+        server.release()
+        NativeHTTPStub.configure { stub in
+            XCTAssertEqual(stub.request.httpMethod, "GET")
+            server.handle(stub)
+        }
+        await store.reload()
+        XCTAssertNil(store.error)
+        XCTAssertEqual(store.data.subscriptions.count, sample.subscriptions.count)
+        XCTAssertEqual(try DraftStorage.load(account: account, key: key) as String?, "Тяга с полотенцем")
+    }
+
+    func testContinuingWebWorkoutReadsLatestResultsWithoutWriting() async throws {
+        let (store, notes, account, transport) = try fixture(NotesTestServer())
+        defer { cleanup(notes, account, transport) }
+        let source = try nativeSnapshotFixture()
+        let assignment = try XCTUnwrap(source.assignments.first { $0.status == "assigned" && !$0.workout_snapshot.exercises.isEmpty })
+        let cached = WorkoutSession(id: "web-session", assignment_id: assignment.id, workout_snapshot: assignment.workout_snapshot,
+            recorded_by_role: .trainer, started_at: ReppyDate.timestamp(), completed_at: nil, mood: nil, comment: nil, charge_status: nil, revision: 1)
+        store.data.sessions = [cached]
+        var current = cached
+        current.revision = 2
+        var results = WorkoutExecution.initialResults(sessionID: cached.id, workout: cached.workout_snapshot)
+        results[0].actual_weight = 37.5
+        // The web advances the revision between the first session read and the results read.
+        let server = try StartTestServer(session: current, results: results, failRead: false, first: cached)
+        NativeHTTPStub.configure { stub in
+            XCTAssertEqual(stub.request.httpMethod, "GET")
+            server.handle(stub)
+        }
+        let id = try await store.startSession(assignment)
+        XCTAssertEqual(id, cached.id)
+        XCTAssertEqual(store.data.session(for: assignment.id)?.revision, 2)
+        XCTAssertEqual(store.data.sessionResults(id), results)
+    }
+
+    func testContinuingWebWorkoutRepairsMissingSetsThroughStartOnly() async throws {
+        let (store, notes, account, transport) = try fixture(NotesTestServer())
+        defer { cleanup(notes, account, transport) }
+        let source = try nativeSnapshotFixture()
+        let assignment = try XCTUnwrap(source.assignments.first { $0.status == "assigned" && !$0.workout_snapshot.exercises.isEmpty })
+        let active = WorkoutSession(id: "web-session", assignment_id: assignment.id, workout_snapshot: assignment.workout_snapshot,
+            recorded_by_role: .trainer, started_at: ReppyDate.timestamp(), completed_at: nil, mood: nil, comment: nil, charge_status: nil, revision: 1)
+        store.data.sessions = [active]
+        var recovered = WorkoutExecution.initialResults(sessionID: active.id, workout: active.workout_snapshot)
+        recovered[0].actual_weight = 37.5
+        let server = try StartTestServer(session: active, results: recovered, failRead: false, missingSets: true)
+        NativeHTTPStub.configure { stub in
+            if stub.request.httpMethod != "GET" { XCTAssertEqual(stub.request.url?.path, "/rest/v1/rpc/start_workout_session_with_id") }
+            server.handle(stub)
+        }
+        let id = try await store.startSession(assignment)
+        XCTAssertEqual(id, active.id)
+        XCTAssertEqual(store.data.sessionResults(id), recovered)
+    }
+
     func testStartingSessionInstallsSnapshotAndResultsTogetherAfterAReadFailure() async throws {
         let source = try nativeSnapshotFixture()
         let assignment = try XCTUnwrap(source.assignments.first { $0.status == "assigned" && !$0.workout_snapshot.exercises.isEmpty })

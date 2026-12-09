@@ -156,6 +156,8 @@ export default function ReppyApp() {
     const query = window.matchMedia('(prefers-color-scheme: light)');
     const update = () => setSystemLight(query.matches);
     query.addEventListener('change', update);
+    // The OS may have switched appearance between render and subscription.
+    update();
     return () => query.removeEventListener('change', update);
   }, []);
   const videoCleanupProfile = useRef<string | null>(null);

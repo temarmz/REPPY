@@ -12,6 +12,7 @@ struct ExerciseEditorCard: View {
     @State private var instructionOpen = false
     @State private var replacement = false
     @State private var commentOpen = false
+    @State private var addedSet: Int?
     private var measurement: Binding<MeasureType> {
         Binding(get: { exercise.measureType }, set: { value in
             guard !measurementLocked, exercise.measureType != value else { return }
@@ -38,7 +39,9 @@ struct ExerciseEditorCard: View {
             ReppyStack(compact: true) {
                 if !exercise.plannedSets.isEmpty { SetColumnLabels(loadMode: exercise.loadMode, unit: exercise.unit) }
                 ForEach($exercise.plannedSets) { $set in
-                    PlanSetRow(number: (exercise.plannedSets.firstIndex { $0.id == set.id } ?? 0) + 1, loadMode: exercise.loadMode, unit: exercise.unit, set: $set, showsRemove: false) { exercise.plannedSets.removeAll { $0.id == set.id } }
+                    let number = (exercise.plannedSets.firstIndex { $0.id == set.id } ?? 0) + 1
+                    PlanSetRow(number: number, loadMode: exercise.loadMode, unit: exercise.unit, set: $set, showsRemove: false) { exercise.plannedSets.removeAll { $0.id == set.id } }
+                        .revealAddedSet(number, pending: $addedSet)
                 }
             }
             let lastSetID = exercise.plannedSets.last?.id
@@ -46,6 +49,7 @@ struct ExerciseEditorCard: View {
                 count: exercise.plannedSets.count, canRemove: !exercise.plannedSets.isEmpty,
                 onRemove: { exercise.plannedSets.removeAll { $0.id == lastSetID } }, onAdd: {
                 let last = exercise.plannedSets.last
+                addedSet = exercise.plannedSets.count + 1
                 exercise.plannedSets.append(SetPlan(targetReps: last?.targetReps ?? 0, targetWeight: last?.targetWeight ?? 0))
             })
         }.sheet(isPresented: $instructionOpen) {

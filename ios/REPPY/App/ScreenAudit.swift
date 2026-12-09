@@ -45,7 +45,18 @@ struct ScreenAuditHost: View {
             }
             await notes.start(store: store)
             if ["active", "structure", "finish"].contains(route), let assignment {
-                do { sessionID = try await store.startSession(assignment) } catch { store.present(error) }
+                do {
+                    sessionID = try await store.startSession(assignment)
+                    if let kind = ProcessInfo.processInfo.environment["REPPY_AUDIT_WEB_DRAFT"],
+                       let index = store.data.sessions.firstIndex(where: { $0.id == sessionID }) {
+                        let session = store.data.sessions[index]
+                        var local = SessionDraft(session: session, workout: session.workout_snapshot,
+                                                 results: store.data.sessionResults(sessionID))
+                        if kind == "changed", !local.results.isEmpty { local.results[0].actual_reps += 1 }
+                        try DraftStorage.save(local, account: store.accountKey, key: "active:" + sessionID)
+                        store.data.sessions[index].revision += 1
+                    }
+                } catch { store.present(error) }
             }
             workout = assignment?.workout_snapshot ?? Workout()
             if route == "invited", let index = store.data.relationships.firstIndex(where: { $0.id == relationship?.id }) { store.data.relationships[index].status = "invited" }

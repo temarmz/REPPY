@@ -25,8 +25,15 @@ struct ReppyPage<Content: View>: View {
         }.onAppear { ActivityLog.record(back ? "screen.detail" : "screen.root") }.scrollDismissesKeyboard(.interactively).background(ReppyTheme.background)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let error = store.error, !store.conflict, store.failedDraft == nil {
-                    ReppyToast(message: error, actionTitle: "Закрыть") { store.error = nil }
-                        .padding(.horizontal, ReppyMetrics.pageInset).padding(.top, ReppyMetrics.space8)
+                    if store.profile != nil {
+                        ReppyToast(message: error, onClose: { store.error = nil }, actionTitle: "Сверить данные") {
+                            Task { await store.reload() }
+                        }.disabled(store.busy)
+                            .padding(.horizontal, ReppyMetrics.pageInset).padding(.top, ReppyMetrics.space8)
+                    } else {
+                        ReppyToast(message: error, actionTitle: "Закрыть") { store.error = nil }
+                            .padding(.horizontal, ReppyMetrics.pageInset).padding(.top, ReppyMetrics.space8)
+                    }
                 }
             }
             .modifier(ReppyPageNavigationTitle(title: title ?? (!back && store.profile != nil ? "REPPY" : nil)))
@@ -229,7 +236,31 @@ private struct FieldModifier: ViewModifier {
     }
 }
 private extension View { func reppyField(invalid: Bool = false, compact: Bool = false) -> some View { modifier(FieldModifier(invalid: invalid, compact: compact)) } }
+// An unanchored scroll only moves an obscured target, by the shortest distance.
+// Include breathing room in its scroll bounds without changing the set grid.
+extension EnvironmentValues {
+    @Entry var centerWorkoutField: (UUID) -> Void = { _ in }
+    @Entry var revealWorkoutTarget: (UUID) -> Void = { _ in }
+}
+
+extension View {
+    func workoutScrolling(initialExercise: String? = nil) -> some View {
+        ScrollViewReader { proxy in
+            self.environment(\.revealWorkoutTarget, { proxy.scrollTo($0) })
+                .environment(\.centerWorkoutField, { proxy.scrollTo($0, anchor: .center) })
+                .onAppear { if let initialExercise { proxy.scrollTo(initialExercise, anchor: .top) } }
+        }
+    }
+
+    func workoutScrollTarget(_ id: UUID) -> some View {
+        padding(.vertical, ReppyMetrics.space12).id(id).padding(.vertical, -ReppyMetrics.space12)
+    }
+}
+
 struct ReppyNumericField: View {
+    @Environment(\.revealWorkoutTarget) private var reveal
+    @Environment(\.centerWorkoutField) private var centerField
+    @State private var scrollID = UUID()
     var title: String
     @Binding var value: Double
     var integer = false
@@ -245,24 +276,34 @@ struct ReppyNumericField: View {
         return number
     }
     var body: some View {
-        TextField(title, text: $text).font(.system(size: size, weight: .medium)).monospacedDigit().multilineTextAlignment(.center)
+        // Only edits from the keyboard should write through to the session.
+        TextField(title, text: Binding(get: { text }, set: { input in
+            text = input
+            if let parsed = parse(input), parsed != value { value = parsed }
+        })).font(.system(size: size, weight: .medium)).monospacedDigit().multilineTextAlignment(.center)
             .keyboardType(integer ? .numberPad : .decimalPad).focused($focused).accessibilityLabel(title)
             .accessibilityHint(parse(text) == nil ? "Проверь число." : integer ? "Введи целое число." : "Можно вводить дробное число с запятой.")
             .padding(.horizontal, ReppyMetrics.space6).frame(minWidth: ReppyMetrics.small, minHeight: ReppyMetrics.small)
             .background(ReppyTheme.field, in: RoundedRectangle(cornerRadius: ReppyMetrics.radius))
             .overlay(RoundedRectangle(cornerRadius: ReppyMetrics.radius).stroke(parse(text) == nil ? ReppyTheme.error : focused ? ReppyTheme.lime : ReppyTheme.outline, lineWidth: focused ? ReppyMetrics.focusWidth : 1))
+            .workoutScrollTarget(scrollID)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                guard focused else { return }
+                Task { @MainActor in
+                    await Task.yield()
+                    if focused { centerField(scrollID) }
+                }
+            }
             .onAppear { if text.isEmpty { text = value.reppyNumber } }
             .onChange(of: focused) { _, active in
                 if active {
                     Task { @MainActor in
                         await Task.yield()
                         guard focused else { return }
+                        reveal(scrollID)
                         UIApplication.shared.sendAction(#selector(UIResponder.selectAll(_:)), to: nil, from: nil, for: nil)
                     }
                 } else { text = value.reppyNumber }
-            }
-            .onChange(of: text) { _, text in
-                if let parsed = parse(text), parsed != value { value = parsed }
             }
             .onChange(of: value) { _, value in
                 // Keep local formatting while typing, but always display a new
@@ -323,6 +364,7 @@ struct ReppyMultiplePicker: View {
     var title: String
     var options: [String]
     @Binding var selection: Set<String>
+    var error: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: ReppyMetrics.space8) {
@@ -342,11 +384,13 @@ struct ReppyMultiplePicker: View {
                     Text(selection.isEmpty ? "Выбрать" : options.filter(selection.contains).joined(separator: ", "))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.up.chevron.down").font(.caption)
-                }.foregroundStyle(ReppyTheme.text).reppyField()
+                }.foregroundStyle(ReppyTheme.text).reppyField(invalid: error != nil)
             }
             .menuActionDismissBehavior(.disabled)
             .accessibilityLabel(title)
             .accessibilityIdentifier(title)
+            .accessibilityHint(error ?? "")
+            if let error { ReppyText(text: error, tone: .error) }
         }
     }
 }

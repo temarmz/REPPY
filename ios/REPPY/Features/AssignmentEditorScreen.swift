@@ -101,7 +101,7 @@ struct AssignmentEditorScreen: View {
                     onDelete: { draft.workout.exercises.removeAll { $0.id == exercise.id } })
             }
             ReppyButton(title: original == nil ? "Назначить" : "Сохранить изменения", kind: .primary, disabled: saveDisabled || store.busy, action: save)
-        }.toolbar {
+        }.workoutScrolling().toolbar {
             ReppyWorkoutToolbar(disabled: store.busy, reorder: draft.workout.exercises.count > 1 ? { reorder = true } : nil, add: { picker = true })
         }.reppyFormActions(showsSave: false, busy: store.busy, hasChanges: hasChanges, save: save, discard: {
                 do { try DraftStorage.remove(account: store.accountKey, key: draftKey); dismiss() } catch { store.present(error) }

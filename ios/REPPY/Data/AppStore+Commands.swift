@@ -78,12 +78,29 @@ extension AppStore {
     }
     func startSession(_ assignment: Assignment) async throws -> String {
         if let message = ReppyValidation.workout(assignment.workout_snapshot) { throw APIError.message(message) }
-        if let existing = data.session(for: assignment.id), !existing.workout_snapshot.exercises.isEmpty { return existing.id }
+        if let existing = data.session(for: assignment.id), !existing.workout_snapshot.exercises.isEmpty {
+            if isDemo { return existing.id }
+            let latest: WorkoutSession
+            let results: [SetResult]
+            if networkAvailable, let api {
+                (latest, results) = try await AppSnapshotLoader(api: api).workout(id: existing.id, allowMissingSets: true)
+            } else {
+                latest = existing
+                results = data.sessionResults(existing.id)
+            }
+            if latest.completed_at != nil || WorkoutExecution.validate(sessionID: latest.id, workout: latest.workout_snapshot, results: results) {
+                installWorkout(latest, results: results)
+                return latest.id
+            }
+            // Only the idempotent start RPC may restore missing rows. It retains
+            // existing results, including edits made on another device.
+            guard networkAvailable else { throw APIError.message("Для загрузки подходов подключись к сети.") }
+        }
         guard assignment.canStart(as: profile?.role ?? .student, sessions: data.sessions) else { throw APIError.message("Очная тренировка будет доступна в назначенный день.") }
         let key = "session-start:\(assignment.id)"
         let id: String = try DraftStorage.load(account: accountKey, key: key) ?? UUID().uuidString.lowercased()
         try DraftStorage.save(id, account: accountKey, key: key)
-        let session: WorkoutSession
+        var session: WorkoutSession
         if isDemo {
             session = try decodeObject(["id": id, "assignment_id": assignment.id, "workout_snapshot": try jsonObject(assignment.workout_snapshot),
                 "recorded_by_role": profile!.role.rawValue, "started_at": ReppyDate.timestamp(), "revision": 1])
@@ -95,12 +112,17 @@ extension AppStore {
         if isDemo { results = WorkoutExecution.initialResults(sessionID: session.id, workout: session.workout_snapshot) }
         else {
             guard let api else { throw APIError.signedOut }
-            results = try await api.rows("set_results", query: ["session_id": "eq.\(session.id)"])
+            (session, results) = try await AppSnapshotLoader(api: api).workout(id: session.id, started: session)
         }
-        data.sessions.removeAll { $0.id == session.id }; data.sessions.append(session)
-        data.results.removeAll { $0.session_id == session.id }; data.results += results
+        installWorkout(session, results: results)
         try DraftStorage.remove(account: accountKey, key: key)
         return session.id
+    }
+    private func installWorkout(_ session: WorkoutSession, results: [SetResult]) {
+        var next = data
+        next.sessions.removeAll { $0.id == session.id }; next.sessions.append(session)
+        next.results.removeAll { $0.session_id == session.id }; next.results += results
+        data = next
     }
     func saveProgress(_ session: WorkoutSession, workout: Workout, results: [SetResult], baseResults: [SetResult]? = nil) async throws {
         guard session.completed_at == nil || isTrainer else { throw APIError.message("Завершённая тренировка доступна только для просмотра.") }
@@ -115,9 +137,8 @@ extension AppStore {
                 saved = try await api.rpc("save_session_progress", ["p_session_id": session.id, "p_expected_revision": session.revision,
                     "p_workout_snapshot": try jsonObject(workout), "p_results": payload])
             } catch APIError.conflict {
-                let rows: [WorkoutSession] = try await api.rows("workout_sessions", query: ["id": "eq.\(session.id)"])
-                let stored: [SetResult] = try await api.rows("set_results", query: ["session_id": "eq.\(session.id)"])
-                guard let remote = rows.first, remote.completed_at == nil else { throw APIError.conflict }
+                let (remote, stored) = try await AppSnapshotLoader(api: api).workout(id: session.id)
+                guard remote.completed_at == nil else { throw APIError.conflict }
                 if remote.workout_snapshot == workout && stored.sorted(by: { $0.id < $1.id }) == results.sorted(by: { $0.id < $1.id }) {
                     saved = remote
                     persistedResults = stored

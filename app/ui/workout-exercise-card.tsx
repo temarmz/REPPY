@@ -1,7 +1,8 @@
 import { Field } from './patterns';
 import { Box, Inline, Card, Header, Heading, Small, Footer, Section, Strong } from './elements';
 import { Button, IconButton, Input, Textarea } from './controls';
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { revealWorkoutControl } from '../workout-field-focus';
 import ExerciseModes, { type ExerciseModePatch } from './exercise-modes';
 import { getExerciseSetPlans, type SetResult, type WorkoutExercise, type WorkoutSetPlan } from '../reppy-data';
 import Icon from './icon';
@@ -61,15 +62,28 @@ function SetCountControl({
   onRemove: () => void;
   onAdd: () => void;
 }) {
+  // Keep the originating card even when the first-set button is replaced.
+  // A restored draft or a remote change must not move the user's viewport.
+  const pendingCard = useRef<HTMLElement | null>(null);
+  const add = (event: MouseEvent<HTMLButtonElement>) => {
+    pendingCard.current = event.currentTarget.closest('[data-exercise-card]');
+    onAdd();
+  };
+  useLayoutEffect(() => {
+    const row = pendingCard.current?.querySelector<HTMLElement>('.set-card:last-child');
+    pendingCard.current = null;
+    if (row) revealWorkoutControl(row);
+  }, [count]);
+
   if (count === 0) {
-    return <Button className="add-first-set" type="button" aria-label={`Добавить подход — ${exerciseName}`} onClick={onAdd}><Icon name="plus" /> Добавить подход</Button>;
+    return <Button className="add-first-set" type="button" aria-label={`Добавить подход — ${exerciseName}`} onClick={add}><Icon name="plus" /> Добавить подход</Button>;
   }
   return (
     <Box className="set-count-control" role="group" aria-label={`Подходы — ${exerciseName}`}>
       <Inline>Подходы</Inline>
       <Box className="set-count-actions">
         <Button type="button" disabled={!canRemove} onClick={onRemove} aria-label={`Удалить последний подход — ${exerciseName}`}><Icon name="minus" /></Button>
-        <Button type="button" onClick={onAdd} aria-label={`Добавить подход — ${exerciseName}`}><Icon name="plus" /></Button>
+        <Button type="button" onClick={add} aria-label={`Добавить подход — ${exerciseName}`}><Icon name="plus" /></Button>
       </Box>
     </Box>
   );
