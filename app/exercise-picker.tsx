@@ -1,13 +1,15 @@
 import { Box, Inline, Strong, Small, Section, Heading, Form, Fieldset, Legend, Emphasis, Paragraph, Footer, SelectOption } from './ui/elements';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { exerciseLibrary, exerciseMuscleGroups, makeId, muscleGroups, type ExerciseDefinition, type MuscleGroup, type WorkoutExercise } from './reppy-data';
 import Icon from './ui/icon';
 import ModalFrame from './ui/modal-frame';
 import { ActionButton, Button, Input, Select, TextField } from './ui/controls';
 import { Field } from './ui/patterns';
 import { loadExercisePickerDraft, saveUiDraft } from './ui-persistence';
-import { exerciseDefinitionIssue } from './exercise-definition-validation';
+import { availableExerciseDefinitions, exerciseDefinitionIssue } from './exercise-definition-validation';
 import ExerciseModes, { type ExerciseModePatch } from './ui/exercise-modes';
+
+export const SystemExercises = createContext(exerciseLibrary);
 
 export type ExercisePickerChoice = {
   id: string;
@@ -92,7 +94,7 @@ export function ExercisePicker({
   }, [customLoadMode, customMeasureType, customMuscleGroups, customEquipment, editingExerciseId, creatingCustom, newName, draftKey, search, selectedMuscle]);
   const normalizedSearch = search.trim().toLocaleLowerCase('ru');
   const customName = newName.trim();
-  const availableExercises = [...customExercises, ...exerciseLibrary];
+  const availableExercises = availableExerciseDefinitions(useContext(SystemExercises), customExercises);
   const editingExercise = onUpdateCustom && customExercises.find((exercise) => exercise.id === editingExerciseId);
   const showCustomBuilder = Boolean(editingExercise || (onCreateCustom && creatingCustom));
   const issue = exerciseDefinitionIssue({ id: editingExercise ? editingExercise.id : undefined, name: customName, equipment: customEquipment, muscleGroups: customMuscleGroups }, availableExercises);

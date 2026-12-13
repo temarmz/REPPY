@@ -17,8 +17,8 @@ select is(
       and archived_at is null
       and muscle_groups @> array[primary_muscle]
   ),
-  92,
-  'existing system exercises are backfilled with their primary muscle'
+  119,
+  'all active system exercises include their primary muscle'
 );
 
 select ok(

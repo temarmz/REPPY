@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createSupabaseRepository } from '../app/supabase-repository.ts';
-import { createWorkoutSession, updateSessionWorkout } from '../app/reppy-data.ts';
+import { createWorkoutSession, updateSessionWorkout, workoutFromSession } from '../app/reppy-data.ts';
+import { collectExerciseProgress } from '../app/exercise-progress.ts';
+import { exerciseMetadata } from '../app/workout-display.ts';
 import { createPersistenceQueue } from '../app/persistence-queue.ts';
 
 function assignedWorkoutClient({ active = false } = {}) {
@@ -56,6 +58,64 @@ function assignedWorkoutClient({ active = false } = {}) {
   };
   return { client, tables, repository: createSupabaseRepository(client, { id: accountId, role: 'student' }), calls, definitionId, instanceId };
 }
+
+test('архив скрыт при выборе, но обе роли видят прежний результат, а повтор сохраняет исходные UUID', async () => {
+  const { tables, client, repository: student, definitionId, instanceId } = assignedWorkoutClient({ active: true });
+  const trainerId = tables.trainer_student_relationships[0].trainer_id;
+  const trainer = createSupabaseRepository(client, { id: trainerId, role: 'trainer' });
+  client.rpc = async () => ({ data: [], error: null });
+  const completed = tables.workout_sessions[0];
+  completed.completed_at = '2026-10-07T10:00:00Z';
+  tables.assignments[0].status = 'completed';
+  tables.set_results.push({ session_id: completed.id, exercise_instance_id: instanceId, set_number: 1,
+    actual_reps: 9, actual_weight: 42.5, completed: true });
+  const original = { id: definitionId, slug: 'bench-press', owner_id: null, archived_at: null,
+    name: 'Переименованный жим', primary_muscle: 'Грудь', muscle_groups: ['Грудь'], equipment: 'Штанга',
+    measure_type: 'reps', load_mode: 'external' };
+  tables.exercise_definitions.push(original);
+  const progress = data => collectExerciseProgress(data.sessions, data.students[0].id)[0];
+  const before = progress(await student.load());
+  original.archived_at = '2026-12-13T10:00:00Z';
+  assert.deepEqual((await trainer.load()).systemExercises, []);
+  const current = { ...original, id: crypto.randomUUID(), slug: 'new-hold', name: 'Удержание',
+    equipment: 'Свой вес', measure_type: 'duration', load_mode: 'bodyweight', archived_at: null };
+  const personal = { ...original, id: crypto.randomUUID(), owner_id: trainerId, slug: null, archived_at: null };
+  tables.exercise_definitions.push(current, personal,
+    { ...personal, id: crypto.randomUUID(), archived_at: original.archived_at },
+    { ...personal, id: crypto.randomUUID(), owner_id: crypto.randomUUID() });
+  const data = await trainer.load();
+  for (const state of [data, await student.load()]) {
+    assert.deepEqual(state.systemExercises, [{ id: current.slug, name: current.name, equipment: current.equipment,
+      primaryMuscle: 'Грудь', muscleGroups: ['Грудь'], measureType: 'duration', loadMode: 'bodyweight' }]);
+    assert.deepEqual(state.customExercises.map(item => item.id), state.role === 'trainer' ? [personal.id] : []);
+    assert.equal(progress(state).key, before.key);
+    assert.equal(progress(state).exercise.name, 'Упражнение тренера');
+    assert.equal(progress(state).entries[0].blocks[0].sets[0].result.actualWeight, 42.5);
+  }
+  const source = data.assignments[0];
+  const repeated = workoutFromSession(data.sessions[0]);
+  assert.deepEqual(repeated.exercises[0].plannedSets[0], { targetReps: 9, targetWeight: 42.5 });
+  for (const item of [...data.systemExercises, ...data.customExercises]) {
+    repeated.exercises.push({ ...item, id: crypto.randomUUID(), exerciseId: item.id, plannedSets: [] });
+  }
+  assert.equal(exerciseMetadata(repeated.exercises[1]), 'Грудь · Свой вес');
+  assert.match(exerciseMetadata(repeated.exercises[2]), /Пользовательское упражнение/);
+  const readTable = client.from;
+  client.from = table => ({ ...readTable(table), upsert: async row => {
+    assert.equal(table, 'assignments');
+    assert.deepEqual(row.workout_snapshot.exercises.map(item => item.exerciseId), [definitionId, current.id, personal.id]);
+    tables.assignments.push(row);
+    return { error: null };
+  } });
+  const assignment = { ...source, id: crypto.randomUUID(), repeatedFromAssignmentId: source.id, workoutSnapshot: repeated };
+  await trainer.execute({ type: 'assignment.create', assignment }, data);
+  for (const state of [await trainer.load(), await student.load()]) {
+    const saved = state.assignments.find(item => item.id === assignment.id).workoutSnapshot;
+    assert.deepEqual(saved.exercises.map(item => item.exerciseId), [original.slug, current.slug, personal.id]);
+    assert.equal(saved.exercises[0].name, 'Упражнение тренера');
+    assert.equal(progress(state).key, before.key);
+  }
+});
 
 test('ученик запускает тренировку с личным упражнением тренера, сохраняя исходные UUID', async () => {
   const { repository, calls, definitionId, instanceId } = assignedWorkoutClient();

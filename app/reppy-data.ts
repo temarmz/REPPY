@@ -123,6 +123,7 @@ export type DemoState = {
   assignments: Assignment[];
   sessions: WorkoutSession[];
   subscriptionEntries: SubscriptionEntry[];
+  systemExercises?: ExerciseDefinition[];
   customExercises: ExerciseDefinition[];
 };
 
@@ -173,6 +174,8 @@ export function exerciseMuscleGroups(exercise: Pick<ExerciseDefinition, 'primary
   return [...new Set(savedGroups.length ? savedGroups : exercise.primaryMuscle ? [exercise.primaryMuscle] : [])];
 }
 
+// Demo catalog and metadata fallback for legacy snapshots. Online pickers use
+// the active system definitions returned by Supabase, even when that list is empty.
 export const exerciseLibrary: ExerciseDefinition[] = [
   { id: 'bench-press', name: 'Жим лёжа', primaryMuscle: 'Грудь', equipment: 'Штанга' },
   { id: 'incline-dumbbell', name: 'Жим гантелей на наклонной скамье', primaryMuscle: 'Грудь', equipment: 'Гантели' },

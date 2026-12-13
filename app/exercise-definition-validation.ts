@@ -1,3 +1,13 @@
+import type { ExerciseDefinition } from './reppy-data.ts';
+
+export function availableExerciseDefinitions(system: ExerciseDefinition[], custom: ExerciseDefinition[]) {
+  const key = (item: ExerciseDefinition) => JSON.stringify([
+    item.name.trim().toLocaleLowerCase('ru-RU'), item.primaryMuscle ?? item.muscleGroups?.[0],
+  ]);
+  const personal = new Set(custom.map(key));
+  return [...custom, ...system.filter(item => !personal.has(key(item)))];
+}
+
 export type DefinitionInput = {
   id?: string;
   name: string;

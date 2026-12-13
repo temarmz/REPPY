@@ -38,7 +38,9 @@ export function exerciseMetadata(exercise: WorkoutExercise) {
     muscleGroups: exercise.muscleGroups ?? definition?.muscleGroups,
   }).join(', ');
   const equipment = exercise.equipment ?? definition?.equipment ?? (exercise.loadMode === 'bodyweight' ? 'Свой вес' : undefined);
-  if (!definition) {
+  // The repository exposes systems by slug (including archived ones). Private
+  // definitions keep their UUID, or the local ID until the next account load.
+  if (exercise.exerciseId.startsWith('custom-exercise-') || /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(exercise.exerciseId)) {
     const details = [muscles, equipment].filter(Boolean).join(' · ');
     return details ? 'Пользовательское упражнение · ' + details : 'Пользовательское упражнение';
   }

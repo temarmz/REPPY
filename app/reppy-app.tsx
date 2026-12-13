@@ -5,6 +5,7 @@ import { Box, Page, Section, Inline, Strong, Small, Italic, Header, Paragraph, S
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import {
   TRAINER_NAME,
+  exerciseLibrary,
   newestSessionFirst,
   findAssignmentWorkout,
   findSessionWorkout,
@@ -16,6 +17,7 @@ import {
 import Icon, { iconAssetPaths } from './ui/icon';
 import { useReppyData } from './use-reppy-data';
 import { StudentExerciseProgress } from './exercise-progress-view';
+import { SystemExercises } from './exercise-picker';
 import EmptyState from './ui/empty-state';
 import ConfirmationModal from './ui/confirmation-modal';
 import AppShell, { type AppTheme } from './ui/app-shell';
@@ -455,7 +457,9 @@ export default function ReppyApp() {
         <PersistencePhaseContext value={persistencePhase}>
           <DraftAccount.Provider value={auth.profile?.id ?? 'demo'}>
             <ClearDraftAfterSave.Provider value={clearAfterSave}>
-              <RetainedRouteViews path={path} renderRoute={renderRoute} />
+              <SystemExercises value={auth.enabled ? data.systemExercises ?? [] : exerciseLibrary}>
+                <RetainedRouteViews path={path} renderRoute={renderRoute} />
+              </SystemExercises>
             </ClearDraftAfterSave.Provider>
           </DraftAccount.Provider>
         </PersistencePhaseContext>

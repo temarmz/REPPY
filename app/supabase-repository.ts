@@ -342,27 +342,27 @@ export function createSupabaseRepository(
     const subscriptionRows = (subscriptionsResult.data ?? []) as SubscriptionRow[];
     const definitions = (definitionsResult.data ?? []) as DefinitionRow[];
     const slugByDefinition = new Map<string, string>();
+    const systemExercises: ExerciseDefinition[] = [];
     const customExercises: ExerciseDefinition[] = [];
 
     for (const definition of definitions) {
+      // Old workouts (including repeats) still refer to archived definitions.
       const uiId = definition.slug ?? definition.id;
       remoteExerciseDefinitionId.set(uiId, definition.id);
       slugByDefinition.set(definition.id, uiId);
-      if (definition.owner_id === profile.id && !definition.archived_at) {
-        const groups = exerciseMuscleGroups({
-          primaryMuscle: definition.primary_muscle === 'Другое' ? undefined : definition.primary_muscle as ExerciseDefinition['primaryMuscle'],
-          muscleGroups: definition.muscle_groups as ExerciseDefinition['muscleGroups'],
-        });
-        customExercises.push({
-          id: uiId,
-          name: definition.name,
-          primaryMuscle: groups[0],
-          muscleGroups: groups,
-          equipment: definition.equipment,
-          measureType: definition.measure_type,
-          loadMode: definition.load_mode,
-        });
-      }
+      if (definition.archived_at || (definition.owner_id !== null && definition.owner_id !== profile.id)) continue;
+      const primaryMuscle = definition.primary_muscle === 'Другое' ? undefined : definition.primary_muscle as ExerciseDefinition['primaryMuscle'];
+      const groups = exerciseMuscleGroups({ primaryMuscle, muscleGroups: definition.muscle_groups as ExerciseDefinition['muscleGroups'] });
+      const catalog = definition.owner_id === null ? systemExercises : customExercises;
+      catalog.push({
+        id: uiId,
+        name: definition.name,
+        primaryMuscle: primaryMuscle ?? groups[0],
+        muscleGroups: groups,
+        equipment: definition.equipment,
+        measureType: definition.measure_type,
+        loadMode: definition.load_mode,
+      });
     }
     // A read superseded by a local edit must not change its optimistic base
     // revisions. Otherwise the queued old snapshot could overwrite a real
@@ -510,6 +510,7 @@ export function createSupabaseRepository(
       assignments,
       sessions,
       subscriptionEntries,
+      systemExercises,
       customExercises,
     };
     // An accepted reload establishes a fresh editing baseline, including after
