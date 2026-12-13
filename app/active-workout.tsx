@@ -203,7 +203,7 @@ export default function ActiveWorkout({
       equipment: definition.equipment,
       loadMode,
       measureType: definition.measureType ?? 'reps',
-      plannedSets: [{ targetReps: 0, targetWeight: 0 }],
+      plannedSets: [],
       coachNote: '',
     });
     const next = workout.exercises.map((exercise) => ({ ...exercise }));

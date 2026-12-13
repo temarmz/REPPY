@@ -94,8 +94,13 @@ struct ActiveWorkoutScreen: View {
             .onAppear { initialize() }
             .onChange(of: draft?.results) { old, _ in if old != nil { changed() } }
             .onChange(of: draft?.workout) { old, _ in
-                guard old != nil else { return }
-                if draft?.workout != draft?.session.workout_snapshot { reconcileResults(previous: old) }
+                guard let old, let draft else { return }
+                // Adding and removing a set before autosave can restore the original
+                // plan while the results still contain the extra row (or vice versa).
+                if draft.workout != draft.session.workout_snapshot ||
+                    !WorkoutExecution.validate(sessionID: sessionID, workout: draft.workout, results: draft.results) {
+                    reconcileResults(previous: old)
+                }
                 changed()
             }
             .onChange(of: store.busy) { _, busy in
@@ -165,7 +170,8 @@ struct ActiveWorkoutScreen: View {
     private var relationshipID: String { store.data.assignments.first { $0.id == draft?.session.assignment_id }?.relationship_id ?? "" }
     private func addSet(to id: String) {
         guard let index = draft?.workout.exercises.firstIndex(where: { $0.id == id }) else { return }
-        let last = draft?.results.filter { $0.exercise_instance_id == id }.last
+        let count = draft?.workout.exercises[index].plannedSets.count
+        let last = draft?.results.first { $0.exercise_instance_id == id && $0.set_number == count }
         draft?.workout.exercises[index].plannedSets.append(SetPlan(targetReps: last?.actual_reps ?? 0, targetWeight: last?.actual_weight ?? 0))
     }
     private func removeLastSet(from id: String, setID: String?) {

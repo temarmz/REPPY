@@ -260,6 +260,61 @@ final class ScreenAuditTests: XCTestCase {
         }
     }
 
+    @MainActor func testFinishWithNoSetsOrZeroRepetitions() {
+        for (role, theme) in [("student", "dark"), ("trainer", "light")] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--demo-" + role, "-appearance", theme, "--audit-screen", "active",
+                                   "--audit-single-set", "--audit-namespace", UUID().uuidString]
+            app.launch()
+            defer { app.terminate() }
+            let amount = app.textFields["Фактически, повторы, подход 1"]
+            let add = app.buttons["Добавить подход"]
+            let remove = app.buttons["Удалить последний подход"]
+            XCTAssertTrue(amount.waitForExistence(timeout: 12))
+            if role == "student" {
+                remove.tap()
+                XCTAssertFalse(amount.exists)
+                XCTAssertFalse(remove.exists)
+                capture(app, "zero-active-" + role)
+                add.tap()
+                XCTAssertEqual(amount.value as? String, "0")
+                XCTAssertEqual(app.textFields["Фактический вес подхода 1, кг"].value as? String, "0")
+                capture(app, "zero-added-" + role)
+                remove.tap()
+                XCTAssertFalse(amount.exists)
+            } else {
+                amount.tap()
+                amount.typeText(XCUIKeyboardKey.delete.rawValue)
+                XCTAssertEqual(amount.placeholderValue, "0")
+                capture(app, "zero-cleared-" + role)
+                app.buttons["dismiss-keyboard"].firstMatch.tap()
+                XCTAssertEqual(amount.value as? String, "0")
+                add.tap()
+                XCTAssertEqual(app.textFields["Фактически, повторы, подход 2"].value as? String, "0")
+                XCTAssertEqual(app.textFields["Фактический вес подхода 2, кг"].value as? String, "75,5")
+                remove.tap()
+                XCTAssertFalse(app.textFields["Фактически, повторы, подход 2"].exists)
+            }
+            let finish = app.buttons["Завершить тренировку"]
+            if !finish.isHittable { app.swipeUp() }
+            finish.tap()
+            let confirm = app.buttons["Подтвердить завершение"]
+            XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+            if !confirm.isHittable { app.swipeUp() }
+            confirm.tap()
+            XCTAssertTrue(app.navigationBars["Результат тренировки"].waitForExistence(timeout: 10))
+            app.swipeUp()
+            if role == "student" {
+                XCTAssertTrue(app.staticTexts["Нет записанных подходов"].exists)
+            } else {
+                let result = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Подход 1, 0 повторов")).firstMatch
+                XCTAssertEqual(result.value as? String, "Не выполнен")
+                XCTAssertTrue(result.label.contains("75,5 кг"))
+            }
+            capture(app, "zero-result-" + role)
+        }
+    }
+
     @MainActor func testRemoveSetsOneAtATime() {
         let app = XCUIApplication()
         app.launchArguments = ["--demo-trainer", "--audit-screen", "active", "--audit-namespace", UUID().uuidString]

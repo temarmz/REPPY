@@ -414,7 +414,7 @@ function WorkoutExerciseEditor({
       equipment: choice.equipment,
       loadMode,
       measureType: choice.measureType ?? 'reps',
-      plannedSets: [{ targetReps: 0, targetWeight: 0 }],
+      plannedSets: [],
       coachNote: '',
     });
     const next = exercises.map((exercise) => ({ ...exercise }));

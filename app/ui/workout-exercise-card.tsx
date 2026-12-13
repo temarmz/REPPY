@@ -249,7 +249,7 @@ export function ActiveExerciseCard({
       onShowActions={onShowActions}
       footer={<Footer className="active-exercise-footer-actions"><ExerciseCommentButton exercise={exercise} open={commentOpen} onToggle={() => setCommentOpen((current) => !current)} /><SetCountControl exerciseName={exercise.name} count={results.length} canRemove={canRemoveSet} onRemove={onRemoveSet} onAdd={onAddSet} /></Footer>}
     >
-      {results.length > 0 && <Section className="active-card-sets plan-card-sets">
+      {results.length === 0 ? <Small>Подходы не заданы</Small> : <Section className="active-card-sets plan-card-sets">
         <Box className="set-columns" aria-hidden="true">
           <Inline>№</Inline>
           <Box className={'set-metrics ' + (exercise.loadMode === 'bodyweight' ? 'single-metric' : '')}>

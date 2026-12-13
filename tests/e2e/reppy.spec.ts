@@ -711,7 +711,7 @@ test('новая тренировка сохраняется только в н�
   await expect(exercisePicker.getByText('В тренировке: 2')).toBeVisible();
   await exercisePicker.getByRole('button', { name: 'Готово' }).click();
   await expect(page.locator('.plan-exercise-card')).toHaveCount(2);
-  await expect(page.locator('.plan-exercise-card .set-card')).toHaveCount(2);
+  await expect(page.locator('.plan-exercise-card .set-card')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Назначить тренировку' })).toBeEnabled();
   await page.getByRole('button', { name: 'Назначить тренировку' }).click();
 
@@ -720,7 +720,7 @@ test('новая тренировка сохраняется только в н�
   expect(saved).not.toHaveProperty('workouts');
   expect(saved).not.toHaveProperty('studentWorkoutVersions');
   expect(saved.assignments.at(-1).workoutSnapshot.name).toBe('Персональная тренировка Марии');
-  expect(saved.assignments.at(-1).workoutSnapshot.exercises.every((exercise: { plannedSets: unknown[] }) => exercise.plannedSets.length === 1)).toBe(true);
+  expect(saved.assignments.at(-1).workoutSnapshot.exercises.every((exercise: { plannedSets: unknown[] }) => exercise.plannedSets.length === 0)).toBe(true);
   expect(saved.assignments.at(-1)).not.toHaveProperty('workoutId');
   expect(saved.assignments.at(-1)).not.toHaveProperty('source');
 });
@@ -751,7 +751,7 @@ test('упражнение можно добавить повторно и уб�
   await expect(picker.getByRole('group', { name: 'Жим лёжа', exact: true })).toContainText('1');
   await picker.getByRole('button', { name: 'Готово' }).click();
   await expect(page.locator('.plan-exercise-card')).toHaveCount(1);
-  await expect(page.locator('.plan-exercise-card .set-card')).toHaveCount(1);
+  await expect(page.locator('.plan-exercise-card .set-card')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Добавить подход — Жим лёжа' })).toBeVisible();
   const submit = page.getByRole('button', { name: 'Назначить тренировку' });
   await submit.scrollIntoViewIfNeeded();
@@ -778,6 +778,7 @@ test('онлайн-тренировка переиспользует назна�
   await picker.getByRole('button', { name: 'Готово' }).click();
 
   const exercise = page.locator('.plan-exercise-card:visible').first();
+  await exercise.getByRole('button', { name: 'Добавить подход — Жим лёжа' }).click();
   await expect(exercise.locator('.set-card')).toHaveCount(1);
   await exercise.getByLabel('КГ').fill('20');
   await exercise.getByLabel('ПОВТОРЫ').fill('10');
@@ -1138,11 +1139,11 @@ test('тренер ведёт занятие, правит его в момен�
   await expect(customCard.getByText('Пользовательское упражнение')).toBeVisible();
   await expect(customCard).toContainText('Спина, Бицепс');
   await expect(customCard).toHaveClass(/recently-moved/);
-  await expect(customCard.locator('.set-card')).toHaveCount(1);
+  await expect(customCard.locator('.set-card')).toHaveCount(0);
   await customCard.getByRole('button', { name: 'Добавить подход — Тяга полотенца' }).click();
-  await expect(customCard.locator('.set-card')).toHaveCount(2);
-  await customCard.getByRole('button', { name: 'Удалить последний подход — Тяга полотенца' }).click();
   await expect(customCard.locator('.set-card')).toHaveCount(1);
+  await customCard.getByRole('button', { name: 'Удалить последний подход — Тяга полотенца' }).click();
+  await expect(customCard.locator('.set-card')).toHaveCount(0);
 
   await customCard.getByRole('button', { name: 'Действия — Тяга полотенца' }).click();
   let actionsDialog = page.getByRole('dialog', { name: 'Действия — Тяга полотенца' });
@@ -1221,6 +1222,7 @@ test('упражнение со своим весом не показывает 
   await initialPicker.getByRole('button', { name: 'Готово' }).click();
   const pullUpsPlan = page.locator('.plan-exercise-card').filter({ hasText: 'Подтягивания' });
   await expect(pullUpsPlan.getByText('Спина · Свой вес')).toBeVisible();
+  await pullUpsPlan.getByRole('button', { name: /^Добавить подход —/ }).click();
   await expect(pullUpsPlan.getByLabel('КГ')).toHaveCount(0);
   await expect(pullUpsPlan.getByLabel('ПОВТОРЫ')).toHaveCount(1);
   await expect(pullUpsPlan.getByLabel('ПОВТОРЫ').first()).toHaveValue('0');
@@ -1231,6 +1233,7 @@ test('упражнение со своим весом не показывает 
   await page.getByRole('button', { name: 'Добавить Планка' }).click();
   await page.getByRole('button', { name: 'Готово' }).click();
   const plankPlan = page.locator('.plan-exercise-card').filter({ hasText: 'Планка' });
+  await plankPlan.getByRole('button', { name: /^Добавить подход —/ }).click();
   await expect(plankPlan.getByLabel('КГ')).toHaveCount(0);
   await expect(plankPlan.getByLabel('СЕКУНДЫ')).toHaveCount(1);
   await expect(plankPlan.getByLabel('СЕКУНДЫ').first()).toHaveValue('0');
@@ -1245,8 +1248,8 @@ test('черновик тренировки и открытый выбор уп�
   await page.getByRole('button', { name: 'Добавить Приседания', exact: true }).click();
 
   const squatPlan = page.locator('.plan-exercise-card').filter({ hasText: 'Приседания' });
-  await expect(squatPlan.getByLabel('КГ')).toHaveCount(1);
-  await expect(squatPlan.getByLabel('ПОВТОРЫ')).toHaveCount(1);
+  await expect(squatPlan).toHaveCount(1);
+  await expect(squatPlan.locator('.set-card')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).some((key) => key?.startsWith('reppy-ui:workout-draft:')))).toBe(true);
 
   await page.reload();
@@ -1254,8 +1257,8 @@ test('черновик тренировки и открытый выбор уп�
   await expect(page.getByLabel('Название тренировки')).toHaveValue('Черновик на вечер');
   await expect(page.getByRole('dialog', { name: 'Добавить упражнения' })).toBeVisible();
   const restoredSquatPlan = page.locator('.plan-exercise-card').filter({ hasText: 'Приседания' });
-  await expect(restoredSquatPlan.getByLabel('КГ')).toHaveCount(1);
-  await expect(restoredSquatPlan.getByLabel('ПОВТОРЫ')).toHaveCount(1);
+  await expect(restoredSquatPlan).toHaveCount(1);
+  await expect(restoredSquatPlan.locator('.set-card')).toHaveCount(0);
 
   await page.getByRole('dialog', { name: 'Добавить упражнения' }).getByRole('button', { name: 'Готово' }).click();
   await expect(page.getByRole('button', { name: 'Назначить тренировку' })).toBeEnabled();

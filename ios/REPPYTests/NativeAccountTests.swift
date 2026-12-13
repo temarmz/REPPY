@@ -276,6 +276,43 @@ private final class NotesTestServer {
         XCTAssertEqual(store.data.sessionResults(id), results)
     }
 
+    func testSavingAndReopeningNoSetsDoesNotTriggerRepair() async throws {
+        let (store, notes, account, transport) = try fixture(NotesTestServer())
+        defer { cleanup(notes, account, transport) }
+        let source = try nativeSnapshotFixture()
+        var assignment = try XCTUnwrap(source.assignments.first { $0.status == "assigned" })
+        var exercise = try XCTUnwrap(assignment.workout_snapshot.exercises.first)
+        exercise.plannedSets = [SetPlan(targetReps: 0, targetWeight: 75.5)]
+        assignment.workout_snapshot.exercises = [exercise]
+        let active = WorkoutSession(id: "web-session", assignment_id: assignment.id, workout_snapshot: assignment.workout_snapshot,
+            recorded_by_role: .trainer, started_at: ReppyDate.timestamp(), completed_at: nil, mood: nil, comment: nil, charge_status: nil, revision: 1)
+        store.data.sessions = [active]
+        store.data.results = WorkoutExecution.initialResults(sessionID: active.id, workout: active.workout_snapshot)
+        var saved = active
+        saved.revision += 1
+        saved.workout_snapshot.exercises[0].plannedSets = []
+        let response = try JSONSerialization.jsonObject(with: JSONEncoder().encode(saved))
+        NativeHTTPStub.configure { stub in
+            XCTAssertEqual(stub.request.url?.path, "/rest/v1/rpc/save_session_progress")
+            let body = stub.body
+            let workout = body["p_workout_snapshot"] as? [String: Any]
+            let exercises = workout?["exercises"] as? [[String: Any]]
+            XCTAssertEqual((exercises?.first?["plannedSets"] as? [Any])?.count, 0)
+            XCTAssertEqual((body["p_results"] as? [Any])?.count, 0)
+            stub.respond(response)
+        }
+        try await store.saveProgress(active, workout: saved.workout_snapshot, results: [])
+        XCTAssertTrue(store.data.sessionResults(active.id).isEmpty)
+        let server = try StartTestServer(session: saved, results: [], failRead: false)
+        NativeHTTPStub.configure { stub in
+            XCTAssertEqual(stub.request.httpMethod, "GET")
+            server.handle(stub)
+        }
+        let id = try await store.startSession(assignment)
+        XCTAssertEqual(store.data.session(for: assignment.id)?.workout_snapshot, saved.workout_snapshot)
+        XCTAssertTrue(store.data.sessionResults(id).isEmpty)
+    }
+
     func testContinuingWebWorkoutRepairsMissingSetsThroughStartOnly() async throws {
         let (store, notes, account, transport) = try fixture(NotesTestServer())
         defer { cleanup(notes, account, transport) }

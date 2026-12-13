@@ -280,7 +280,8 @@ struct ReppyNumericField: View {
         TextField(title, text: Binding(get: { text }, set: { input in
             text = input
             if let parsed = parse(input), parsed != value { value = parsed }
-        })).font(.system(size: size, weight: .medium)).monospacedDigit().multilineTextAlignment(.center)
+        }), prompt: Text("0").foregroundStyle(ReppyTheme.placeholder))
+            .font(.system(size: size, weight: .medium)).monospacedDigit().multilineTextAlignment(.center)
             .keyboardType(integer ? .numberPad : .decimalPad).focused($focused).accessibilityLabel(title)
             .accessibilityHint(parse(text) == nil ? "Проверь число." : integer ? "Введи целое число." : "Можно вводить дробное число с запятой.")
             .padding(.horizontal, ReppyMetrics.space6).frame(minWidth: ReppyMetrics.small, minHeight: ReppyMetrics.small)

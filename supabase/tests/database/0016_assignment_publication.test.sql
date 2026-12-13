@@ -1,6 +1,6 @@
 begin;
 
-select plan(18);
+select plan(20);
 
 insert into auth.users (id)
 values
@@ -37,13 +37,22 @@ select is((select count(*)::int from public.assignments where relationship_id='3
 
 select throws_ok($$insert into public.assignments(relationship_id, scheduled_for, scheduled_time, workout_snapshot)
 values ('30000000-0000-4000-8000-000000000001', current_date, '18:00',
-'{"name":"Draft","exercises":[{"id":"50000000-0000-4000-8000-000000000001","exerciseId":"00000000-0000-4000-8000-000000000001","plannedSets":[{"targetReps":0,"targetWeight":10}]}]}')$$,
-'22023', 'Количество должно быть больше нуля, вес — неотрицательным.', 'zero reps with nonzero weight cannot publish a half-filled set');
+'{"name":"Draft","exercises":[{"id":"50000000-0000-4000-8000-000000000001","exerciseId":"00000000-0000-4000-8000-000000000001","plannedSets":[{"targetReps":0,"targetWeight":-10}]}]}')$$,
+'22023', 'Количество должно быть целым. Количество и вес не могут быть отрицательными.', 'zero reps do not allow negative weight');
 
 insert into public.assignments(id, relationship_id, scheduled_for, scheduled_time, workout_snapshot)
 values ('40000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', current_date, '18:00',
 '{"name":"Ready","exercises":[{"id":"50000000-0000-4000-8000-000000000001","exerciseId":"00000000-0000-4000-8000-000000000001","plannedSets":[{"targetReps":8,"targetWeight":0}]}]}');
 select is((select count(*)::int from public.assignments where relationship_id='30000000-0000-4000-8000-000000000001'), 1, 'corrected submission publishes once and zero weight is valid');
+
+select throws_ok($$update public.assignments
+  set workout_snapshot = jsonb_set(workout_snapshot, '{exercises,0,plannedSets,0,targetReps}', '-1')
+  where id = '40000000-0000-4000-8000-000000000001'$$,
+  '22023', 'Количество должно быть целым. Количество и вес не могут быть отрицательными.', 'negative reps remain invalid');
+select throws_ok($$update public.assignments
+  set workout_snapshot = jsonb_set(workout_snapshot, '{exercises,0,plannedSets,0,targetReps}', '0.5')
+  where id = '40000000-0000-4000-8000-000000000001'$$,
+  '22023', 'Количество должно быть целым. Количество и вес не могут быть отрицательными.', 'fractional reps remain invalid');
 
 -- Simulate a legacy empty assignment without modifying production records.
 alter table public.assignments disable trigger assignments_validate_published_workout;

@@ -18,7 +18,7 @@ for (const theme of ['dark', 'light']) {
       await expect(picker.locator('.picker-exercise-row').filter({ has: page.getByRole('button', { name: 'Добавить Жим лёжа', exact: true }) })).toHaveClass(/added/);
       await picker.getByRole('button', { name: 'Добавить Планка', exact: true }).click();
       await picker.getByRole('button', { name: 'Готово', exact: true }).click();
-      await expect(page.locator('.plan-set-card:visible')).toHaveCount(2);
+      await expect(page.locator('.plan-set-card:visible')).toHaveCount(0);
       await page.getByRole('button', { name: 'Порядок упражнений', exact: true }).first().click();
       const order = page.getByRole('dialog', { name: 'Порядок упражнений' });
       await order.getByRole('button', { name: 'Переместить Жим лёжа', exact: true }).press('ArrowDown');
@@ -36,7 +36,7 @@ for (const theme of ['dark', 'light']) {
       await order.getByRole('button', { name: 'Готово' }).click();
       await page.getByRole('button', { name: 'Назначить тренировку', exact: true }).click();
       const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('reppy-demo-v0')!));
-      expect(saved.assignments.at(-1).workoutSnapshot.exercises.every((e: { plannedSets: unknown[] }) => JSON.stringify(e.plannedSets) === JSON.stringify([{ targetReps: 0, targetWeight: 0 }]))).toBe(true);
+      expect(saved.assignments.at(-1).workoutSnapshot.exercises.every((e: { plannedSets: unknown[] }) => e.plannedSets.length === 0)).toBe(true);
       const session = data.sessions.find((s) => s.completedAt)!;
       await page.goto(`/#/trainer/sessions/${session.id}`);
       await page.getByRole('button', { name: 'Исправить результат', exact: true }).click();

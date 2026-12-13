@@ -23,6 +23,8 @@ for (const theme of ['dark', 'light']) test(`zero fields and custom exercise ${t
   await dialog.getByRole('button', { name: 'Сохранить и добавить' }).click();
   await dialog.getByRole('button', { name: 'Готово', exact: true }).click();
   const card = page.locator('.plan-exercise-card');
+  await expect(card.locator('.set-card, .set-columns')).toHaveCount(0);
+  await card.getByRole('button', { name: /^Добавить подход —/ }).click();
   await expect(card.locator('input').nth(0)).toHaveValue('0');
   await expect(card.locator('input').nth(1)).toHaveValue('0');
   await expect(card.locator('.set-columns')).toContainText('ПОВТОРЫ');
@@ -30,4 +32,24 @@ for (const theme of ['dark', 'light']) test(`zero fields and custom exercise ${t
   await expect(card.locator('.set-card')).toHaveCount(2);
   await card.getByRole('button', { name: /^Удалить последний подход —/ }).click();
   await expect(card.locator('.set-card')).toHaveCount(1);
+});
+
+test('design kit lets both cards return to zero and copy the last row', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Попробовать REPPY' }).click();
+  await page.goto('/#/trainer/design-kit');
+  for (const mode of ['plan', 'active']) {
+    const card = page.locator(`[data-exercise-card="${mode}"]`);
+    const remove = card.getByRole('button', { name: /^Удалить последний подход/ });
+    const add = card.getByRole('button', { name: /^Добавить подход/ });
+    await remove.click();
+    await remove.click();
+    await expect(card.locator('.set-columns, .set-card')).toHaveCount(0);
+    await add.click();
+    await expect(card.getByLabel(/повторы/i)).toHaveValue('0');
+    await expect(card.getByLabel(/кг/i)).toHaveValue('0');
+    await card.getByLabel(/кг/i).fill('7,5');
+    await add.click();
+    await expect(card.getByLabel(/кг/i).last()).toHaveValue('7.5');
+  }
 });

@@ -78,7 +78,7 @@ public struct WorkoutExercise: Codable, Identifiable, Equatable, ReppySendable {
         id = UUID().uuidString.lowercased(); exerciseId = definition.id; name = definition.name
         primaryMuscle = definition.primary_muscle; muscleGroups = definition.muscle_groups
         equipment = definition.equipment; loadMode = definition.load_mode; measureType = definition.measure_type
-        plannedSets = [SetPlan()]
+        plannedSets = []
     }
 }
 public struct Workout: Codable, Identifiable, Equatable, ReppySendable {
@@ -317,12 +317,14 @@ public enum ReppyValidation {
         guard let value = Double(text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")), value.isFinite, value >= 0 else { return nil }
         return value
     }
-    public static func workout(_ workout: Workout, allowUnfilledSets: Bool = false) -> String? {
+    public static func workout(_ workout: Workout) -> String? {
         if workout.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Укажи название тренировки." }
         if workout.exercises.isEmpty { return "Добавь хотя бы одно упражнение." }
         for exercise in workout.exercises {
             for set in exercise.plannedSets {
-                if (set.targetReps < 0 || (!allowUnfilledSets && set.targetReps == 0 && set.targetWeight != 0)) || !set.targetWeight.isFinite || set.targetWeight < 0 { return "Проверь подходы: количество должно быть больше нуля, вес — неотрицательным." }
+                if set.targetReps < 0 || !set.targetWeight.isFinite || set.targetWeight < 0 {
+                    return "Проверь подходы. Количество и вес не могут быть отрицательными."
+                }
             }
         }
         return nil

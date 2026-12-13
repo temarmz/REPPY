@@ -478,7 +478,11 @@ final class SmokeTests: XCTestCase {
     @MainActor func testWorkoutEditorSetRows() {
         for theme in ["light", "dark"] {
             let app = XCUIApplication(); app.launchArguments = ["--demo-trainer", "-appearance", theme, "--audit-screen", "new-editor", "--audit-namespace", UUID().uuidString]; app.launch()
-            XCTAssertTrue(app.textFields["Название тренировки"].waitForExistence(timeout: 15))
+            let name = app.textFields["Название тренировки"]
+            XCTAssertTrue(name.waitForExistence(timeout: 15))
+            name.tap()
+            name.typeText("Силовая тренировка")
+            if app.buttons["dismiss-keyboard"].firstMatch.exists { app.buttons["dismiss-keyboard"].firstMatch.tap() }
             let addExercise = app.buttons["Добавить упражнение"]
             for _ in 0..<6 { if addExercise.isHittable { break }; app.swipeUp() }
             XCTAssertTrue(addExercise.isHittable); addExercise.tap()
@@ -492,12 +496,23 @@ final class SmokeTests: XCTestCase {
             let closePicker = app.buttons["Готово"]
             XCTAssertTrue(closePicker.waitForExistence(timeout: 5)); closePicker.tap()
             let sets = app.textFields.matching(NSPredicate(format: "label BEGINSWITH %@", "Подход "))
-            XCTAssertEqual(sets.count, 1)
-            revealAndTap(app.buttons.matching(NSPredicate(format: "label == %@", "Добавить подход")).firstMatch, in: app)
+            let add = app.buttons["Добавить подход"].firstMatch
+            XCTAssertTrue(add.waitForExistence(timeout: 5))
+            XCTAssertEqual(sets.count, 0)
+            XCTAssertTrue(app.buttons["Назначить"].isEnabled)
+            revealAndTap(add, in: app)
+            XCTAssertEqual(sets.firstMatch.value as? String, "0")
+            revealAndTap(add, in: app)
             XCTAssertEqual(sets.count, 2)
             capture(app, "editor-sets-\(theme)")
             revealAndTap(app.buttons["Удалить последний подход"], in: app)
             XCTAssertEqual(sets.count, 1)
+            revealAndTap(app.buttons["Удалить последний подход"], in: app)
+            XCTAssertEqual(sets.count, 0)
+            XCTAssertFalse(app.buttons["Удалить последний подход"].exists)
+            capture(app, "editor-zero-\(theme)")
+            revealAndTap(app.buttons["Назначить"], in: app)
+            XCTAssertTrue(name.waitForNonExistence(timeout: 5))
             app.terminate()
         }
     }

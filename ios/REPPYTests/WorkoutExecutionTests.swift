@@ -61,20 +61,29 @@ final class WorkoutExecutionTests: XCTestCase {
         XCTAssertFalse(results[0].completed)
     }
 
-    func testUnfilledWebPlanCanSaveProgressButCannotCompleteAnEmptySet() throws {
-        var workout = try XCTUnwrap(TestFixtures.load().assignments.first).workout_snapshot
-        workout.exercises[0].plannedSets.append(SetPlan(targetReps: 0))
-        XCTAssertNil(ReppyValidation.workout(workout))
-        XCTAssertNil(ReppyValidation.workout(workout, allowUnfilledSets: true))
-        var results = WorkoutExecution.initialResults(sessionID: "session", workout: workout)
-        XCTAssertTrue(WorkoutExecution.validate(sessionID: "session", workout: workout, results: results))
-        let index = try XCTUnwrap(results.firstIndex { $0.actual_reps == 0 })
-        results[index].completed = true
-        XCTAssertFalse(WorkoutExecution.validate(sessionID: "session", workout: workout, results: results))
-        results[index].actual_reps = 20
-        XCTAssertTrue(WorkoutExecution.validate(sessionID: "session", workout: workout, results: results))
-        workout.exercises[0].plannedSets[0].targetReps = -1
-        XCTAssertNotNil(ReppyValidation.workout(workout, allowUnfilledSets: true))
+    func testZeroAmountWithWeightCanBeSavedButNeverCountsAsProgress() throws {
+        var data = try TestFixtures.load()
+        var session = try XCTUnwrap(data.sessions.first { $0.completed_at != nil })
+        let assignment = try XCTUnwrap(data.assignments.first { $0.id == session.assignment_id })
+        var exercise = try XCTUnwrap(session.workout_snapshot.exercises.first)
+        exercise.loadMode = .external
+        exercise.plannedSets = [SetPlan(), SetPlan(targetReps: 0, targetWeight: 75.5)]
+        for measure in MeasureType.allCases {
+            exercise.measureType = measure
+            session.workout_snapshot.exercises = [exercise]
+            let workout = session.workout_snapshot
+            XCTAssertNil(ReppyValidation.workout(workout))
+            data.sessions = [session]
+            data.results = WorkoutExecution.initialResults(sessionID: session.id, workout: workout)
+            XCTAssertEqual(data.results.map(\.actual_weight), [0, 75.5])
+            XCTAssertTrue(WorkoutExecution.validate(sessionID: session.id, workout: workout, results: data.results))
+            XCTAssertTrue(ExerciseProgress.collect(data: data, relationshipID: assignment.relationship_id).isEmpty)
+            data.results[1].completed = true
+            XCTAssertFalse(WorkoutExecution.validate(sessionID: session.id, workout: workout, results: data.results))
+            data.results[1].actual_reps = 20
+            XCTAssertTrue(WorkoutExecution.validate(sessionID: session.id, workout: workout, results: data.results))
+            XCTAssertEqual(ExerciseProgress.collect(data: data, relationshipID: assignment.relationship_id).first?.points.first?.results, [data.results[1]])
+        }
     }
     private struct Transition: Decodable {
         var name: String; var sessionID: String; var previous: Workout; var proposed: Workout
@@ -104,10 +113,27 @@ final class WorkoutExecutionTests: XCTestCase {
             XCTAssertEqual(plan.exercises.map { $0.plannedSets }, repeatPlan.exercises.map { $0.plannedSets })
         }
     }
-    func testNewExercisesStartWithOneZeroSet() throws {
+    func testNewExerciseAndRemovingLastSetLeaveNoRowsOnReopenOrRepeat() throws {
         let definition = try XCTUnwrap(TestFixtures.load().definitions.first)
         let exercise = WorkoutExercise(definition: definition)
-        XCTAssertEqual(exercise.plannedSets, [SetPlan(targetReps: 0, targetWeight: 0)])
+        XCTAssertTrue(exercise.plannedSets.isEmpty)
+        var empty = Workout(name: "План")
+        empty.exercises = [exercise]
+        XCTAssertNil(ReppyValidation.workout(empty))
+        XCTAssertTrue(WorkoutExecution.initialResults(sessionID: "session", workout: empty).isEmpty)
+        var filled = empty
+        filled.exercises[0].plannedSets = [SetPlan(targetReps: 5, targetWeight: 10)]
+        var results = WorkoutExecution.initialResults(sessionID: "session", workout: filled)
+        results[0].completed = true
+        for history in [true, false] {
+            let removed = WorkoutExecution.reconcile(sessionID: "session", previous: filled, proposed: empty, results: results, editingHistory: history)
+            let reopened = try JSONDecoder().decode(ExecutionSnapshot.self, from: JSONEncoder().encode(removed))
+            XCTAssertEqual(reopened.workout, empty)
+            XCTAssertTrue(reopened.results.isEmpty)
+            XCTAssertTrue(WorkoutExecution.validate(sessionID: "session", workout: reopened.workout, results: reopened.results))
+            XCTAssertFalse(WorkoutExecution.validate(sessionID: "session", workout: empty, results: results))
+            XCTAssertEqual(WorkoutExecution.planFromActual(sessionID: "session", workout: reopened.workout, results: reopened.results).repeated().exercises.first?.plannedSets, [])
+        }
     }
     func testResultValidationRejectsDuplicatesWrongSessionAndMissingSets() throws {
         let workout = try XCTUnwrap(TestFixtures.load().assignments.first).workout_snapshot

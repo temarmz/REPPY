@@ -97,7 +97,10 @@ jobs:
           smoke_class=REPPYUITests/SmokeTests
           case "$TEST_SUITE" in
             notes) tests=("${notes[@]}") ;;
-            workout) tests=("${workout[@]}") ;;
+            workout)
+              tests=("${workout[@]}")
+              set -- -only-testing:REPPYUITests/ScreenAuditTests/testFinishWithNoSetsOrZeroRepetitions
+              ;;
             ledger) tests=("${ledger[@]}") ;;
             student-and-editor) tests=("${student_and_editor[@]}") ;;
             core-and-smoke)

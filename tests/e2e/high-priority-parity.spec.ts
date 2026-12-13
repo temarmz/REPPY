@@ -38,6 +38,7 @@ for (const theme of ['light', 'dark']) for (const width of [360, 390, 1280]) {
     await editForm.getByRole('button', { name: 'Сохранить изменения', exact: true }).click();
     await dialog.getByRole('button', { name: 'Готово', exact: true }).click();
     const card = page.locator('[data-plan-exercise]').first();
+    await card.getByRole('button', { name: /^Добавить подход —/ }).click();
     await card.getByLabel('Нагрузка', { exact: true }).selectOption('bodyweight');
     await expect(card.locator('.set-card input')).toHaveCount(1);
     await card.getByLabel('Нагрузка', { exact: true }).selectOption('external');

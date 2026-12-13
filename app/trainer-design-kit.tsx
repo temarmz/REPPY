@@ -154,8 +154,10 @@ export default function DesignKitScreen() {
         <ExerciseSectionHeader />
         <PlanExerciseCard {...exerciseProps}
           onModeChange={(patch) => setExercise((current) => ({ ...current, ...patch }))}
-          canRemoveSet={exercise.plannedSets.length > 1}
-          onAddSet={() => setExercise((current) => ({ ...current, plannedSets: [...current.plannedSets, { targetWeight: 80, targetReps: 8 }] }))}
+          canRemoveSet={exercise.plannedSets.length > 0}
+          onAddSet={() => setExercise((current) => ({
+            ...current, plannedSets: [...current.plannedSets, { ...(current.plannedSets.at(-1) ?? { targetWeight: 0, targetReps: 0 }) }],
+          }))}
           onRemoveSet={() => setExercise((current) => ({ ...current, plannedSets: current.plannedSets.slice(0, -1) }))}
           onSetChange={(index, patch) => setExercise((current) => ({ ...current, plannedSets: current.plannedSets.map((set, setIndex) => setIndex === index ? { ...set, ...patch } : set) }))}
         />
@@ -164,8 +166,12 @@ export default function DesignKitScreen() {
       <Section className="design-kit-section" aria-label="Выполнение упражнения">
         <SectionHeading title="Выполнение упражнения" />
         <ActiveExerciseCard {...exerciseProps} results={results}
-          canRemoveSet={results.length > 1}
-          onAddSet={() => setResults((current) => [...current, { exerciseId: exercise.id, setNumber: current.length + 1, actualWeight: 80, actualReps: 8, completed: false }])}
+          canRemoveSet={results.length > 0}
+          onAddSet={() => setResults((current) => {
+            const last = current.at(-1);
+            return [...current, { exerciseId: exercise.id, setNumber: current.length + 1,
+              actualWeight: last?.actualWeight ?? 0, actualReps: last?.actualReps ?? 0, completed: false }];
+          })}
           onRemoveSet={() => setResults((current) => current.slice(0, -1))}
           onResultChange={(setNumber, patch) => setResults((current) => current.map((set) => set.setNumber === setNumber ? { ...set, ...patch } : set))}
         />

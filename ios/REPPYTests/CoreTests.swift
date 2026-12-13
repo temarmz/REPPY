@@ -236,7 +236,9 @@ final class CoreTests: XCTestCase {
     func testEmptyAssignmentsAndInvalidSetsAreRejected() throws {
         XCTAssertNotNil(ReppyValidation.workout(Workout(name: "Пустой план")))
         var workout = try XCTUnwrap(fixture().assignments.first).workout_snapshot
-        workout.exercises[0].plannedSets[0].targetReps = 0
+        workout.exercises[0].plannedSets[0].targetReps = -1
+        XCTAssertEqual(ReppyValidation.workout(workout), "Проверь подходы. Количество и вес не могут быть отрицательными.")
+        workout.exercises[0].plannedSets[0] = SetPlan(targetReps: 0, targetWeight: -1)
         XCTAssertNotNil(ReppyValidation.workout(workout))
         workout.exercises[0].plannedSets[0].targetReps = 10; workout.exercises[0].plannedSets[0].targetWeight = .infinity
         XCTAssertNotNil(ReppyValidation.workout(workout))

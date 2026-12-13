@@ -44,8 +44,15 @@ struct ScreenAuditHost: View {
                 sessionID = store.data.sessions.first(where: { $0.completed_at != nil })?.id ?? ""
             }
             await notes.start(store: store)
-            if ["active", "structure", "finish"].contains(route), let assignment {
+            if ["active", "structure", "finish"].contains(route), var assignment {
                 do {
+                    if ProcessInfo.processInfo.arguments.contains("--audit-single-set"),
+                       var exercise = assignment.workout_snapshot.exercises.first {
+                        exercise.loadMode = .external
+                        exercise.measureType = .reps
+                        exercise.plannedSets = [SetPlan(targetReps: 8, targetWeight: 75.5)]
+                        assignment.workout_snapshot.exercises = [exercise]
+                    }
                     sessionID = try await store.startSession(assignment)
                     if let kind = ProcessInfo.processInfo.environment["REPPY_AUDIT_WEB_DRAFT"],
                        let index = store.data.sessions.firstIndex(where: { $0.id == sessionID }) {
