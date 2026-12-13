@@ -1,0 +1,252 @@
+import { createHash } from 'node:crypto';
+import { devices, expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { build } from 'vite';
+
+const app = 'https://temarmz-reppy-fd37.twc1.net/';
+const oauth = 'https://oauth.telegram.org/auth';
+const invitation = 'i'.repeat(48);
+const names = { trainer: 'Анна Волкова', student: 'Мария Иванова' };
+const files = new Map<string, string | Buffer>();
+
+test.use({ serviceWorkers: 'block' });
+test.beforeAll(async () => {
+  const result = await build({
+    configFile: 'vite.pages.config.ts', envFile: false, logLevel: 'silent',
+    define: { 'import.meta.env.VITE_SUPABASE_URL': '"https://qa.invalid"', 'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY': '"fake"' },
+    build: { write: false },
+  });
+  for (const output of Array.isArray(result) ? result : [result]) {
+    if (!('output' in output)) continue;
+    for (const file of output.output) files.set('/' + file.fileName, file.type === 'chunk' ? file.code : Buffer.from(file.source));
+  }
+});
+
+test.beforeEach(async ({ context }) => {
+  // Keep the real callback origin, but never contact the site, Telegram or Supabase.
+  await context.routeWebSocket('**/*', () => {});
+  await context.route('**/*', route => route.abort());
+  await context.route(app + '**', route => {
+    const { pathname } = new URL(route.request().url());
+    const path = pathname === '/' ? '/index.html' : pathname;
+    const body = files.get(path);
+    if (body) return route.fulfill({ body, contentType: path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'text/html' });
+    return route.fulfill({ path: 'public' + path });
+  });
+  await context.route(oauth + '?*', route => route.fulfill({ contentType: 'text/html', body: 'Telegram' }));
+});
+
+async function mockAccount(context: BrowserContext, role: keyof typeof names) {
+  const calls: Record<string, string>[] = [];
+  const user = { id: role + '-account' };
+  await context.route('https://qa.invalid/**', route => {
+    const { pathname } = new URL(route.request().url());
+    const body = route.request().postDataJSON();
+    if (pathname === '/functions/v1/telegram-auth') {
+      calls.push(body);
+      if (body.action === 'config') return route.fulfill({ json: { redirectFlowConfigured: true } });
+      if (body.action === 'exchange-code') return route.fulfill({ json: { idToken: 'telegram-id' } });
+      return route.fulfill({ json: { status: 'authenticated', tokenHash: 'qa-hash' } });
+    }
+    if (pathname === '/auth/v1/verify') {
+      calls.push({ action: 'verify', ...body });
+      return route.fulfill({ json: { access_token: 'header.payload.signature', refresh_token: 'refresh', expires_in: 3600, token_type: 'bearer', user } });
+    }
+    if (pathname.endsWith('/get_student_invitation_preview')) {
+      expect(body.p_token).toBe(invitation);
+      return route.fulfill({ json: { studentName: names.student, trainerName: names.trainer, expiresAt: new Date(Date.now() + 86400000).toISOString() } });
+    }
+    if (pathname.startsWith('/auth/') || pathname.includes('/rpc/register_') || pathname.endsWith('/accept_student_invitation')) calls.push({ action: pathname });
+    if (pathname.endsWith('/get_telegram_connection')) return route.fulfill({ json: [{ connected: true, username: 'qa_' + role }] });
+    if (pathname.endsWith('/profiles')) return route.fulfill({ json: [{ id: user.id, role, display_name: names[role] }] });
+    if (pathname.endsWith('/trainer_student_relationships')) return route.fulfill({ json: [{ id: 'relation', student_id: 'child', trainer_id: 'trainer-account', status: 'active' }] });
+    if (pathname.endsWith('/students')) return route.fulfill({ json: [{ id: 'child', account_id: 'student-account', name: names.student }] });
+    return route.fulfill({ json: [] });
+  });
+  return calls;
+}
+
+async function start(page: Page, invite = false) {
+  await page.goto(app + (invite ? '#/invite/' + invitation : '#/auth/sign-in'));
+  await page.getByRole('button', { name: invite ? 'Принять через Telegram' : 'Продолжить через Telegram' }).click();
+  await expect(page).toHaveURL(url => url.origin + url.pathname === oauth);
+  const params = new URL(page.url()).searchParams;
+  expect(params.get('response_type')).toBe('code');
+  expect(params.get('redirect_uri')).toBe(app);
+  expect(params.get('code_challenge_method')).toBe('S256');
+  expect(params.get('nonce')).toMatch(/^[a-f0-9]{64}$/);
+  expect(params.get('state')).toMatch(/^[\w-]{40,}$/);
+  return params;
+}
+
+async function checkProfile(target: Page, role: keyof typeof names) {
+  await expect(target).toHaveURL(app + '#/' + role);
+  await target.getByRole('button', { name: 'Профиль', exact: true }).click();
+  const profile = target.getByLabel('Данные аккаунта');
+  await expect(profile).toContainText(names[role]);
+  await target.reload();
+  await expect(profile).toContainText(names[role]);
+  await expect(target.getByText('@qa_' + role, { exact: true })).toBeVisible();
+  await expect(target).toHaveURL(app + '#/' + role + '/profile');
+  await target.screenshot({ path: test.info().outputPath('profile.png'), animations: 'disabled' });
+}
+
+async function signIn(page: Page, role: keyof typeof names, standalone = false) {
+  const context = page.context();
+  const invite = standalone && role === 'student';
+  if (role === 'trainer') await context.addInitScript(origin => {
+    if (location.origin === origin) localStorage.setItem('reppy-ui:theme', 'light');
+  }, new URL(app).origin);
+  const calls = await mockAccount(context, role);
+  const params = await start(page, invite);
+  // A new top-level page has the same localStorage but no sessionStorage from the old page.
+  const target = standalone ? await context.newPage() : page;
+  if (standalone) await page.close();
+  if (invite) await target.setViewportSize({ width: 360, height: 800 });
+  await target.goto(app + '?code=single-use&state=' + params.get('state'));
+  await checkProfile(target, role);
+  expect(await target.evaluate(() => [localStorage, sessionStorage].map(storage => storage.getItem('reppy-telegram-oidc')))).toEqual([null, null]);
+
+  const nonce = params.get('nonce');
+  expect(calls).toMatchObject([
+    { action: 'config' },
+    { action: 'exchange-code', code: 'single-use', nonce, redirectUri: app, verifier: expect.stringMatching(/^[\w-]{43,128}$/) },
+    { action: invite ? 'accept-student-invitation' : 'login', ...(invite && { invitationToken: invitation }), idToken: 'telegram-id', nonce },
+    { action: 'verify', type: 'magiclink', token_hash: 'qa-hash' },
+  ]);
+  expect(createHash('sha256').update(calls[1].verifier).digest('base64url')).toBe(params.get('code_challenge'));
+}
+
+for (const role of ['trainer', 'student'] as const) {
+  test(`Telegram redirect and reload as ${role}`, async ({ page }) => signIn(page, role));
+}
+
+async function botCode(page: Page, standalone = false) {
+  const context = page.context();
+  const role = standalone ? 'student' : 'trainer';
+  const calls = await mockAccount(context, role);
+  const verifier = () => page.evaluate(pwa => JSON.parse((pwa ? localStorage : sessionStorage).getItem('reppy-telegram-code') ?? 'null')?.verifier, standalone);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const capture = (name: string) => page.screenshot({ path: test.info().outputPath(name + '.png'), animations: 'disabled', scale: 'css' });
+  const begin = button('Войти по коду из Telegram');
+  const open = button('Открыть @reppyappbot');
+  const field = page.getByLabel('Код от @reppyappbot');
+  const submit = button('Войти');
+  await page.goto(app + '#/auth/sign-in');
+  const apple = standalone || test.info().project.name === 'iphone-webkit';
+  await expect(begin).toHaveClass(apple ? /primary-button/ : /wide-secondary/);
+  await capture('methods');
+  await begin.click();
+  await expect(open).toBeEnabled();
+  await expect(field).toHaveAttribute('autocomplete', 'one-time-code');
+  await expect(field).toHaveAttribute('inputmode', 'numeric');
+  await capture('bot');
+  await field.fill('12-34');
+  await button('Отменить').click();
+  expect(await verifier()).toBeUndefined();
+  await begin.click();
+  await expect(field).toHaveValue('');
+  const previous = await verifier();
+  await field.fill('123');
+  await button('Запросить новый код').click();
+  await expect(page.getByText('Снова открой бота', { exact: false })).toBeVisible();
+  await expect(open).toBeEnabled();
+  await expect(field).toHaveValue('');
+  const current = await verifier();
+  expect(current).toMatch(/^[\w-]{43}$/);
+  expect(current).not.toBe(previous);
+  if (!apple) {
+    await context.route('https://t.me/**', route => route.fulfill({ contentType: 'text/html', body: 'Telegram' }));
+    const newTab = context.waitForEvent('page');
+    await open.click();
+    const bot = await newTab;
+    await expect(bot).toHaveURL('https://t.me/reppyappbot?start=login_' + createHash('sha256').update(current).digest('base64url'));
+    expect(await bot.evaluate(() => window.opener === null)).toBe(true);
+    await bot.close();
+  }
+  if (standalone) {
+    // Reopening the Home Screen icon may load the manifest's start URL without a hash.
+    await page.goto('about:blank');
+    await page.goto(app);
+  } else await page.reload();
+  await expect(field).toBeEnabled();
+  expect(await verifier()).toBe(current);
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  await page.route('https://qa.invalid/functions/v1/telegram-login-code', async route => {
+    const body = route.request().postDataJSON();
+    expect(body.verifier).toBe(current);
+    calls.push({ action: 'bot-code' });
+    if (body.code !== '01234567') return route.fulfill({ status: 400, json: { error: 'invalid' } });
+    await ready;
+    return route.fulfill({ json: { tokenHash: 'qa-hash' } });
+  });
+  await field.fill('123 4567');
+  await expect(submit).toBeDisabled();
+  await field.fill('11111111');
+  await field.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('Код не подошёл');
+  await expect(field).toHaveAccessibleDescription(/Код не подошёл/);
+  await capture('invalid');
+  await field.fill('0123 4567');
+  await expect(submit).toBeEnabled();
+  expect(calls).toHaveLength(1);
+  await submit.click();
+  try {
+    await expect(button('Входим…')).toBeDisabled();
+    await expect(button('Отменить')).toBeDisabled();
+  } finally { release(); }
+  await checkProfile(page, role);
+  expect(await verifier()).toBeUndefined();
+  expect(calls).toMatchObject([{ action: 'bot-code' }, { action: 'bot-code' }, { action: 'verify', type: 'magiclink', token_hash: 'qa-hash' }]);
+}
+
+test('Telegram bot code, cancellation, renewal and login', async ({ page }) => botCode(page));
+
+test.describe('iPhone PWA', () => {
+  test.use({ userAgent: devices['iPhone 13'].userAgent, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test.beforeEach(async ({ context }) => {
+    await context.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+  });
+  test('recovers login without sessionStorage', async ({ page }) => signIn(page, 'trainer', true));
+  test('recovers the student invitation without sessionStorage', async ({ page }) => signIn(page, 'student', true));
+  test('Telegram bot code survives reload and signs in as student', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await botCode(page, true);
+  });
+
+  test('a late OAuth callback cannot invalidate a newer bot code', async ({ page, context }) => {
+    const calls = await mockAccount(context, 'trainer');
+    const params = await start(page);
+    await page.goto(app + '#/auth/sign-in');
+    const begin = page.getByRole('button', { name: 'Войти по коду из Telegram' });
+    const ready = page.getByRole('button', { name: 'Открыть @reppyappbot' });
+    await begin.click();
+    await expect(ready).toBeEnabled();
+    const attempt = () => page.evaluate(() => localStorage.getItem('reppy-telegram-code'));
+    const pending = await attempt();
+    expect(pending).toBeTruthy();
+    await page.goto(app + '?code=late&state=' + params.get('state'));
+    await expect(page.getByRole('alert')).toContainText('Telegram');
+    await begin.click();
+    await expect(ready).toBeEnabled();
+    expect(await attempt()).toBe(pending);
+    expect(calls.map(call => call.action)).toEqual(['config']);
+  });
+
+  for (const reason of ['missing attempt', 'wrong state']) {
+    test(`rejects callback with ${reason} before exchange`, async ({ page, context }) => {
+      const calls = await mockAccount(context, 'trainer');
+      if (reason === 'wrong state') await start(page, true);
+      await page.goto(app + '?code=untrusted&state=' + 'x'.repeat(43));
+      await expect(page.getByRole('alert')).toContainText('Telegram');
+      await expect(page).toHaveURL(app + '#/auth/sign-in');
+      const retry = page.getByRole('button', { name: 'Войти заново', exact: true });
+      await expect(retry).toBeEnabled();
+      await expect(retry).toBeInViewport();
+      await page.screenshot({ path: test.info().outputPath('callback-error.png'), animations: 'disabled' });
+      await retry.click();
+      await expect(page).toHaveURL(url => url.origin + url.pathname === oauth);
+      expect(calls.map(call => call.action)).toEqual(reason === 'wrong state' ? ['config', 'config'] : ['config']);
+    });
+  }
+});

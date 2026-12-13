@@ -423,3 +423,7 @@ enabled = true
 # Telegram onboarding verifies Telegram OIDC inside the handler.
 [functions.telegram-auth]
 verify_jwt = false
+
+# Public sign-in. The handler requires both the verifier and the private bot code.
+[functions.telegram-login-code]
+verify_jwt = false

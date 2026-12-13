@@ -1,4 +1,5 @@
 import { observeHandler } from '../_shared/observability.ts'
+import { loginChallenge, loginCodeHash, randomLoginCode } from '../_shared/telegram-login-code.ts'
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
 type TelegramMessage = {
@@ -66,7 +67,27 @@ Deno.serve(observeHandler('telegram-webhook', async (request) => {
     return new Response('ok')
   }
 
-  const startCode = message.text?.match(/^\/start\s+([a-f0-9]{48})$/i)?.[1]?.toLowerCase()
+  const command = message.text?.trim() ?? ''
+  const challenge = loginChallenge(command)
+  if (challenge) {
+    if (chatId !== telegramUserId || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0) return new Response('ok')
+    const admin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } })
+    const code = randomLoginCode()
+    const { data: issued, error } = await admin.rpc('issue_telegram_login_code', {
+      p_challenge: challenge, p_code_hash: await loginCodeHash(webhookSecret, challenge, code), p_telegram_user_id: telegramUserId,
+    })
+    if (error) throw error
+    const text = issued === true
+      ? `Код для входа в REPPY: <code>${code}</code>\n\nВернись в REPPY на устройстве, где запросил код. Он действует 5 минут. Никому его не сообщай, даже поддержке. Если ты не начинал вход, проигнорируй сообщение.`
+      : 'Код не выдан. Для уже привязанного аккаунта запроси новый код в REPPY через 30 секунд. Для первого входа используй обычный вход через Telegram или приглашение тренера.'
+    const response = await fetch(telegramApi(botToken, 'sendMessage'), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML' }),
+    })
+    if (!response.ok) throw new Error('Telegram login code delivery failed')
+    return new Response('ok')
+  }
+  const startCode = command.match(/^\/start\s+([a-f0-9]{48})$/i)?.[1]?.toLowerCase()
   if (!startCode) {
     await sendMessage(botToken, chatId, 'Привет! Нажми «Открыть REPPY», чтобы перейти в приложение. Чтобы получать уведомления здесь, выбери «Подключить Telegram» в профиле REPPY.')
     return new Response('ok')

@@ -4,9 +4,15 @@ import ReppyApp from '../../app/reppy-app';
 import { AppErrorBoundary } from '../../app/ui/app-status';
 import '../../app/globals.css';
 import { recordUiError } from '../../app/ui-error-diagnostics';
-import { restoreTelegramCallbackRoute } from '../../app/telegram-login';
+import { hasTelegramRedirectCallback, restoreTelegramCallbackRoute } from '../../app/telegram-login';
+import { pendingTelegramCode, resetTelegramCode } from '../../app/telegram-code';
+import { replaceHistoryEntry } from '../../app/browser-history';
 
 restoreTelegramCallbackRoute();
+if (hasTelegramRedirectCallback()) resetTelegramCode();
+if ((!location.hash || location.hash === '#/') && pendingTelegramCode()) {
+  replaceHistoryEntry({}, location.pathname + location.search + '#/auth/sign-in');
+}
 
 function AppEntry() {
   useLayoutEffect(() => {

@@ -9,6 +9,7 @@ const mobile = {
 };
 
 const qualityGate = '**/quality-gate.spec.ts';
+const telegramMobile = '**/telegram-mobile.spec.ts';
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -36,7 +37,7 @@ export default defineConfig({
     },
     {
       name: 'iphone-webkit',
-      testMatch: qualityGate,
+      testMatch: [qualityGate, telegramMobile],
       use: {
         ...devices['iPhone 13'],
         ...mobile,
@@ -65,7 +66,7 @@ export default defineConfig({
     },
     {
       name: 'desktop-chromium',
-      testMatch: qualityGate,
+      testMatch: [qualityGate, telegramMobile],
       use: {
         ...devices['Desktop Chrome'],
         colorScheme: 'dark',

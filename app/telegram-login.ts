@@ -24,6 +24,32 @@ type TelegramAuthResponse = {
 type RedirectIntent = { action: 'login' } | { action: 'accept-student-invitation'; invitationToken: string };
 type PendingRedirect = RedirectIntent & { state: string; nonce: string; verifier: string; returnHash: string; startedAt: number };
 const REDIRECT_STORAGE_KEY = 'reppy-telegram-oidc';
+const REDIRECT_LIFETIME = 10 * 60_000;
+const EXPIRED_REDIRECT = 'Ответ Telegram устарел или повреждён. Попробуй войти ещё раз.';
+let redirectError = '';
+
+export function telegramRedirectError() {
+  return redirectError;
+}
+
+export function isStandaloneIOS() {
+  return (window.navigator as Navigator & { standalone?: boolean } | undefined)?.standalone === true;
+}
+
+// Home Screen web apps can recreate the page on return. Keep at most one
+// short-lived attempt in that app's own store. Ordinary tabs stay isolated.
+function redirectStorage() {
+  return isStandaloneIOS() ? window.localStorage : window.sessionStorage;
+}
+
+function clearPendingRedirect() {
+  try { redirectStorage().removeItem(REDIRECT_STORAGE_KEY); } catch { /* Best effort when storage is disabled. */ }
+}
+
+function isFresh(pending: PendingRedirect) {
+  const age = Date.now() - pending.startedAt;
+  return Number.isFinite(pending.startedAt) && age >= 0 && age < REDIRECT_LIFETIME;
+}
 const PAGES_REDIRECT_URI = 'https://temarmz.github.io/REPPY/';
 const TIMEWEB_ORIGIN = 'https://temarmz-reppy-fd37.twc1.net';
 
@@ -50,20 +76,40 @@ function randomUrlToken(size = 32) {
 }
 
 function loadPendingRedirect(): PendingRedirect | null {
-  try { return JSON.parse(window.sessionStorage.getItem(REDIRECT_STORAGE_KEY) ?? 'null') as PendingRedirect | null; }
+  try {
+    const pending = JSON.parse(redirectStorage().getItem(REDIRECT_STORAGE_KEY) ?? 'null') as PendingRedirect | null;
+    if (!pending || typeof pending.state !== 'string' || !pending.state || !pending.nonce || !pending.verifier
+      || typeof pending.returnHash !== 'string' || !pending.returnHash.startsWith('#/')) return null;
+    if (pending.action === 'login') return pending;
+    return pending.action === 'accept-student-invitation' && pending.invitationToken ? pending : null;
+  }
   catch { return null; }
 }
 
 export function hasTelegramRedirectCallback(action?: RedirectIntent['action']) {
   const query = new URLSearchParams(window.location.search);
   const pending = loadPendingRedirect();
-  return Boolean(query.get('code') && query.get('state') && pending && (!action || pending.action === action));
+  return Boolean(query.get('code') && pending && query.get('state') === pending.state && (!action || pending.action === action));
 }
 
 export function restoreTelegramCallbackRoute() {
-  if (!hasTelegramRedirectCallback() || window.location.hash) return;
+  redirectError = '';
+  const query = new URLSearchParams(window.location.search);
   const pending = loadPendingRedirect();
-  if (pending?.returnHash) replaceHistoryEntry({}, `${window.location.pathname}${window.location.search}${pending.returnHash}`);
+  const fresh = pending && isFresh(pending);
+  if (pending && !fresh) clearPendingRedirect();
+  if (!query.has('code') && !(query.has('error') && query.has('state'))) return;
+  const matches = pending && query.get('state') === pending.state;
+  if (!matches || !fresh || !query.get('code') || query.has('error')) {
+    // Never reveal an invitation or discard a newer attempt on a foreign callback.
+    if (matches) clearPendingRedirect();
+    redirectError = !matches
+      ? 'Не удалось найти эту попытку входа через Telegram. Начни вход на этом устройстве ещё раз.'
+      : query.get('error') === 'access_denied' ? 'Вход через Telegram отменён.' : EXPIRED_REDIRECT;
+    replaceHistoryEntry({}, window.location.pathname + (matches && fresh ? pending.returnHash : '#/auth/sign-in'));
+    return;
+  }
+  replaceHistoryEntry({}, window.location.pathname + window.location.search + pending.returnHash);
 }
 
 async function beginRedirectAuthorization(intent: RedirectIntent) {
@@ -77,7 +123,8 @@ async function beginRedirectAuthorization(intent: RedirectIntent) {
     returnHash: window.location.hash || (intent.action === 'login' ? '#/auth/sign-in' : '#/'),
     startedAt: Date.now(),
   };
-  window.sessionStorage.setItem(REDIRECT_STORAGE_KEY, JSON.stringify(pending));
+  try { redirectStorage().setItem(REDIRECT_STORAGE_KEY, JSON.stringify(pending)); }
+  catch { throw new Error('REPPY не может сохранить попытку входа. Разреши хранение данных сайта и попробуй снова.'); }
   const authUrl = new URL('https://oauth.telegram.org/auth');
   authUrl.search = new URLSearchParams({
     response_type: 'code', client_id: String(TELEGRAM_OIDC_CLIENT_ID), redirect_uri: telegramRedirectUri(),
@@ -274,9 +321,10 @@ function redirectCallback() {
 }
 
 export function resetTelegramRedirect() {
+  redirectError = '';
   redirectCompletion = null;
   redirectAuthorization = null;
-  try { window.sessionStorage.removeItem(REDIRECT_STORAGE_KEY); } catch { /* Best effort; a fresh flow owns a new state. */ }
+  clearPendingRedirect();
   const query = new URLSearchParams(window.location.search);
   if (query.has('code') || query.has('state')) {
     replaceHistoryEntry({}, `${window.location.pathname}${window.location.hash}`);
@@ -287,8 +335,8 @@ export function completeTelegramRedirect(client: SupabaseClient) {
   const { pending, code, state, key } = redirectCallback();
   if (redirectCompletion?.key === key) return redirectCompletion.promise;
   const completion = (async () => {
-    if (!pending || !code || state !== pending.state || Date.now() - pending.startedAt > 10 * 60_000) {
-      throw new Error('Ответ Telegram устарел или повреждён. Попробуй войти ещё раз.');
+    if (!pending || !code || !state || state !== pending.state || !isFresh(pending)) {
+      throw new Error(EXPIRED_REDIRECT);
     }
     // OAuth codes are single-use. Keep a successful exchange only in memory
     // so a later network failure can retry without consuming that code again.
@@ -313,7 +361,7 @@ export function completeTelegramRedirect(client: SupabaseClient) {
     if (!registration) await applySession(client, result.tokenHash);
     if (redirectCallback().key === key) {
       replaceHistoryEntry({}, `${window.location.pathname}${pending.returnHash}`);
-      try { window.sessionStorage.removeItem(REDIRECT_STORAGE_KEY); } catch { /* The URL no longer contains a resumable callback. */ }
+      clearPendingRedirect();
     }
     if (redirectAuthorization?.key === key) redirectAuthorization = null;
     return registration;

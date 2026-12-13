@@ -4,7 +4,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import EmptyState from './ui/empty-state';
 import type { AuthProfile, InvitationPreview } from './reppy-auth';
 import type { PendingTelegramRegistration } from './telegram-login';
-import { hasTelegramRedirectCallback, resetTelegramRedirect } from './telegram-login';
+import { hasTelegramRedirectCallback, resetTelegramRedirect, telegramRedirectError } from './telegram-login';
+import { isAppleMobile, pendingTelegramCode, prepareTelegramCode, resetTelegramCode, signInWithTelegramCode, telegramCodeAvailable } from './telegram-code';
 import { ActionButton, FormError, TextField } from './ui/controls';
 import { LoadingScreen } from './onboarding-screens';
 
@@ -20,6 +21,75 @@ function readableAuthError(reason: unknown) {
   if (normalized.includes('invitation is not available: used')) return 'Это приглашение уже использовано. Войди через Telegram.';
   if (normalized.includes('invitation is not available')) return 'Приглашение недействительно или уже использовано.';
   return message;
+}
+
+function TelegramCodeForm({ onCancel }: { onCancel: () => void }) {
+  const [attempt, setAttempt] = useState(0);
+  const [link, setLink] = useState<string | null>(null);
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void prepareTelegramCode().then(url => {
+      if (active) setLink(url);
+    }).catch((reason: unknown) => {
+      if (!active) return;
+      setLink('');
+      setError(readableAuthError(reason));
+    });
+    return () => { active = false; };
+  }, [attempt]);
+
+  const openBot = () => {
+    if (!link || busy) return;
+    if (isAppleMobile()) window.location.assign(link);
+    else window.open(link, '_blank', 'noopener');
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || !link || code.length !== 8) return;
+    setBusy(true);
+    setError('');
+    try {
+      await signInWithTelegramCode(code);
+    } catch (reason) {
+      setError(readableAuthError(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reset = (cancel: boolean) => {
+    resetTelegramCode();
+    setCode('');
+    setError('');
+    setLink(null);
+    if (cancel) onCancel();
+    else setAttempt(value => value + 1);
+  };
+
+  return <Form className="auth-form" onSubmit={submit}>
+    <Paragraph className="auth-description">{attempt ? 'Снова открой' : 'Открой'} бота и нажми «Запустить». Вернись в REPPY и введи 8 цифр из сообщения бота. Одноразовый код действует 5 минут.</Paragraph>
+    <ActionButton variant={code ? 'secondary' : 'primary'} icon="arrow-up-right" disabled={!link || busy} onClick={openBot}>
+      {link === null ? 'Готовим ссылку…' : 'Открыть @reppyappbot'}
+    </ActionButton>
+    <Box><TextField id="telegram-code" label="Код от @reppyappbot" inputMode="numeric" autoComplete="one-time-code"
+      aria-invalid={Boolean(error)} aria-describedby={error ? 'telegram-code-error' : undefined}
+      required value={code} disabled={!link || busy} onChange={event => {
+        setCode(event.target.value.replace(/\D/g, '').slice(0, 8));
+        setError('');
+      }} /></Box>
+    {error && <FormError><Inline id="telegram-code-error">{error}</Inline></FormError>}
+    <ActionButton variant={code ? 'primary' : 'secondary'} type="submit" disabled={!link || busy || code.length !== 8}>{busy ? 'Входим…' : 'Войти'}</ActionButton>
+    <Box>
+      <ActionButton variant="secondary" disabled={link === null || busy} onClick={() => reset(false)}>Запросить новый код</ActionButton>
+      <Paragraph className="auth-description">Новый код можно получить раз в 30 секунд.</Paragraph>
+    </Box>
+    <ActionButton variant="secondary" disabled={link === null || busy} onClick={() => reset(true)}>Отменить</ActionButton>
+  </Form>;
 }
 
 export function AccountScreen({
@@ -38,8 +108,10 @@ export function AccountScreen({
   const [pending, setPending] = useState<PendingTelegramRegistration | null>(null);
   const [displayName, setDisplayName] = useState('');
   const [busy, setBusy] = useState(() => hasTelegramRedirectCallback('login'));
-  const [error, setError] = useState(initialError ?? '');
+  const [error, setError] = useState(() => telegramRedirectError() || initialError || '');
   const resumable = hasTelegramRedirectCallback('login');
+  const codeAvailable = !resumable && telegramCodeAvailable();
+  const [showCode, setShowCode] = useState(() => codeAvailable && !telegramRedirectError() && pendingTelegramCode());
 
   useEffect(() => {
     if (!hasTelegramRedirectCallback('login')) return;
@@ -60,7 +132,10 @@ export function AccountScreen({
     setBusy(true);
     setError('');
     try {
-      if (!resumeExisting) resetTelegramRedirect();
+      if (!resumeExisting) {
+        resetTelegramCode();
+        resetTelegramRedirect();
+      }
       const registration = await (resumeExisting ? onResumeTelegram() : onTelegramSignIn());
       if (registration) {
         setPending(registration);
@@ -87,17 +162,29 @@ export function AccountScreen({
     }
   };
 
+  const codeFirst = codeAvailable && !telegramRedirectError() && isAppleMobile();
+  const codeAction = codeAvailable && <Box>
+    <ActionButton variant={codeFirst ? 'primary' : 'secondary'} disabled={busy} onClick={() => {
+      resetTelegramRedirect();
+      setError('');
+      setShowCode(true);
+    }}>Войти по коду из Telegram</ActionButton>
+    <Paragraph className="auth-description">Для тех, кто уже входил через Telegram</Paragraph>
+  </Box>;
+
   return (
     <Page className="auth-screen">
       <Section className="auth-card">
-        <AuthBrand />
+        {!showCode && <AuthBrand />}
         <Paragraph className="eyebrow">Аккаунт REPPY</Paragraph>
-        <PageTitle>ВОЙТИ ИЛИ СОЗДАТЬ</PageTitle>
-        {!pending ? <Box className="auth-form">
+        <PageTitle>{showCode ? 'ВХОД ПО КОДУ' : 'ВОЙТИ ИЛИ СОЗДАТЬ'}</PageTitle>
+        {showCode ? <TelegramCodeForm onCancel={() => setShowCode(false)} /> : !pending ? <Box className="auth-form">
           {error && <FormError>{error}</FormError>}
-          <ActionButton icon="arrow-right" disabled={busy} onClick={() => void signIn(resumable)}>{busy ? 'Открываем Telegram…' : resumable ? 'Повторить вход' : 'Продолжить через Telegram'}</ActionButton>
+          {codeFirst && codeAction}
+          <ActionButton variant={codeFirst ? 'secondary' : 'primary'} icon={codeFirst ? undefined : 'arrow-right'} disabled={busy} onClick={() => void signIn(resumable)}>{busy ? 'Открываем Telegram…' : resumable ? 'Повторить вход' : telegramRedirectError() ? 'Войти заново' : 'Продолжить через Telegram'}</ActionButton>
           {resumable && <ActionButton variant="secondary" icon="history" disabled={busy} onClick={() => void signIn()}>Войти заново</ActionButton>}
-          <Paragraph className="auth-description">Войди через свой Telegram: REPPY откроет уже привязанный кабинет тренера или ученика. Для первого входа ученику нужна ссылка-приглашение от тренера.</Paragraph>
+          {!codeFirst && codeAction}
+          <Paragraph className="auth-description">REPPY откроет уже привязанный кабинет тренера или ученика. Для первого входа ученику нужна ссылка-приглашение от тренера.</Paragraph>
         </Box> : <Form className="auth-form" onSubmit={create}>
           <Paragraph className="auth-description">Аккаунта ещё нет. Проверь имя и создай кабинет тренера — повторно открывать Telegram не нужно.</Paragraph>
           <Box><TextField id="trainer-telegram-name" label="Имя тренера" autoComplete="name" minLength={2} maxLength={120} required value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></Box>
@@ -106,7 +193,7 @@ export function AccountScreen({
           <ActionButton icon="check" type="submit" disabled={busy || displayName.trim().length < 2}>{busy ? 'Создаём кабинет…' : 'Создать кабинет тренера'}</ActionButton>
           <ActionButton variant="secondary" disabled={busy} onClick={() => { setPending(null); setError(''); }}>Использовать другой Telegram</ActionButton>
         </Form>}
-        <ActionButton variant="secondary" icon="home" onClick={onHome}>На главную</ActionButton>
+        {!showCode && <ActionButton variant="secondary" icon="home" onClick={onHome}>На главную</ActionButton>}
       </Section>
     </Page>
   );
@@ -135,7 +222,7 @@ export function SupabaseInvitationScreen({
   const [previewError, setPreviewError] = useState('');
   const [expired, setExpired] = useState(false);
   const [busy, setBusy] = useState(() => hasTelegramRedirectCallback('accept-student-invitation'));
-  const [error, setError] = useState('');
+  const [error, setError] = useState(telegramRedirectError);
 
   useEffect(() => {
     let active = true;
@@ -169,6 +256,8 @@ export function SupabaseInvitationScreen({
     setError('');
     try {
       await onPreview(token);
+      resetTelegramCode();
+      resetTelegramRedirect();
       await onTelegramAccept(token);
     } catch (reason) {
       setError(readableAuthError(reason));
