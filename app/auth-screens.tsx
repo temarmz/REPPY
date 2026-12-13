@@ -5,7 +5,7 @@ import EmptyState from './ui/empty-state';
 import type { AuthProfile, InvitationPreview } from './reppy-auth';
 import type { PendingTelegramRegistration } from './telegram-login';
 import { hasTelegramRedirectCallback, resetTelegramRedirect, telegramRedirectError } from './telegram-login';
-import { isAppleMobile, pendingTelegramCode, prepareTelegramCode, resetTelegramCode, signInWithTelegramCode, telegramCodeAvailable } from './telegram-code';
+import { isAppleMobile, markTelegramCodeOpened, pendingTelegramCode, prepareTelegramCode, resetTelegramCode, signInWithTelegramCode, telegramCodeAvailable } from './telegram-code';
 import { ActionButton, FormError, TextField } from './ui/controls';
 import { LoadingScreen } from './onboarding-screens';
 
@@ -44,6 +44,12 @@ function TelegramCodeForm({ onCancel }: { onCancel: () => void }) {
 
   const openBot = () => {
     if (!link || busy) return;
+    try { markTelegramCodeOpened(); }
+    catch (reason) {
+      setLink('');
+      setError(readableAuthError(reason));
+      return;
+    }
     if (isAppleMobile()) window.location.assign(link);
     else window.open(link, '_blank', 'noopener');
   };

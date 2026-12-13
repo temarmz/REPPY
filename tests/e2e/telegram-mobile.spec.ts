@@ -214,6 +214,21 @@ test.describe('iPhone PWA', () => {
     await botCode(page, true);
   });
 
+  test('an expired form requests a fresh link before opening Telegram', async ({ page, context }) => {
+    await mockAccount(context, 'trainer');
+    await page.goto(app + '#/auth/sign-in');
+    await page.getByRole('button', { name: 'Войти по коду из Telegram' }).click();
+    const open = page.getByRole('button', { name: 'Открыть @reppyappbot' });
+    await expect(open).toBeEnabled();
+    await page.clock.setFixedTime(new Date(Date.now() + 11 * 60_000));
+    await open.click();
+    await expect(page.getByRole('alert')).toContainText('Время входа истекло');
+    await expect(open).toBeDisabled();
+    await page.getByRole('button', { name: 'Запросить новый код' }).click();
+    await expect(open).toBeEnabled();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+
   test('a late OAuth callback cannot invalidate a newer bot code', async ({ page, context }) => {
     const calls = await mockAccount(context, 'trainer');
     const params = await start(page);

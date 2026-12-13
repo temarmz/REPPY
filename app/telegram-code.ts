@@ -38,6 +38,15 @@ export function pendingTelegramCode() {
   return currentAttempt() !== null;
 }
 
+// Keep the full code-entry window even if the form sat open before the tap.
+// Only the bot can issue a code. Opening a link cannot renew a server-side code.
+export function markTelegramCodeOpened() {
+  const attempt = currentAttempt();
+  if (!attempt) throw new Error('Время входа истекло. Нажми «Запросить новый код» и снова открой бота.');
+  try { storage().setItem(STORAGE_KEY, JSON.stringify({ ...attempt, startedAt: Date.now() })); }
+  catch { throw new Error('Разреши хранение данных сайта, чтобы получить код.'); }
+}
+
 function encode(bytes: Uint8Array) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
