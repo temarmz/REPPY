@@ -252,6 +252,54 @@ private final class NotesTestServer {
         XCTAssertEqual(try DraftStorage.load(account: account, key: key) as String?, "Тяга с полотенцем")
     }
 
+    func testCompletedCorrectionAcknowledgesIdenticalServerSnapshotAfterConflict() async throws {
+        let (store, notes, account, transport) = try fixture(NotesTestServer())
+        defer { cleanup(notes, account, transport) }
+        let source = try nativeSnapshotFixture()
+        let previous = try XCTUnwrap(source.sessions.first { session in
+            session.completed_at != nil && !source.sessionResults(session.id).isEmpty &&
+                WorkoutExecution.validate(sessionID: session.id, workout: session.workout_snapshot, results: source.sessionResults(session.id))
+        })
+        let original = source.sessionResults(previous.id)
+        var corrected = original
+        WorkoutExecution.setActualAmount(37, result: &corrected[0], editingHistory: true)
+        var remote = previous
+        remote.revision += 1
+        let server = try StartTestServer(session: remote, results: corrected, failRead: false)
+        NativeHTTPStub.configure { stub in
+            if stub.request.url?.path == "/rest/v1/rpc/save_session_progress" {
+                XCTAssertEqual(stub.request.httpMethod, "POST")
+                XCTAssertEqual(stub.body["p_expected_revision"] as? Int, previous.revision)
+                stub.respond(["code": "40001"], status: 409)
+                return
+            }
+            XCTAssertEqual(stub.request.httpMethod, "GET")
+            server.handle(stub)
+        }
+        store.data = source
+        try await store.saveProgress(previous, workout: previous.workout_snapshot, results: corrected, baseResults: original)
+        XCTAssertEqual(store.data.sessions.first { $0.id == previous.id }?.completed_at, previous.completed_at)
+        XCTAssertEqual(store.data.sessions.first { $0.id == previous.id }?.revision, remote.revision)
+        XCTAssertEqual(store.data.sessionResults(previous.id).sorted { $0.id < $1.id }, corrected.sorted { $0.id < $1.id })
+        XCTAssertTrue(corrected[0].completed)
+
+        // Divergent history and stale active editors must still report a conflict.
+        var divergent = corrected
+        WorkoutExecution.setActualAmount(38, result: &divergent[0], editingHistory: true)
+        do {
+            try await store.saveProgress(previous, workout: previous.workout_snapshot, results: divergent, baseResults: original)
+            XCTFail("Expected divergent completed history to conflict")
+        } catch { XCTAssertEqual(error as? APIError, .conflict) }
+        var active = previous
+        active.completed_at = nil
+        do {
+            try await store.saveProgress(active, workout: previous.workout_snapshot, results: corrected, baseResults: original)
+            XCTFail("Expected an active editor to reject a remotely completed session")
+        } catch { XCTAssertEqual(error as? APIError, .conflict) }
+        XCTAssertEqual(store.data.sessions.first { $0.id == previous.id }?.completed_at, previous.completed_at)
+        XCTAssertEqual(store.data.sessionResults(previous.id).sorted { $0.id < $1.id }, corrected.sorted { $0.id < $1.id })
+    }
+
     func testContinuingWebWorkoutReadsLatestResultsWithoutWriting() async throws {
         let (store, notes, account, transport) = try fixture(NotesTestServer())
         defer { cleanup(notes, account, transport) }
