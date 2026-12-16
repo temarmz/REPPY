@@ -83,7 +83,9 @@ final class SmokeTests: XCTestCase {
         if role == "trainer" {
             app.buttons["Ученики"].tap()
             revealAndTap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Артем А.,")).firstMatch, in: app)
-            revealAndTap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Грудь и плечи")).firstMatch, in: app)
+            let workoutRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Грудь и плечи")).firstMatch
+            findBelowFold(workoutRow, in: app)
+            revealAndTap(workoutRow, in: app)
         } else { revealAndTap(app.buttons["Посмотреть тренировку"].firstMatch, in: app) }
         revealAndTap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Инструкция:")).firstMatch, in: app)
         XCTAssertTrue(app.staticTexts["Тренер пока не добавил видео"].waitForExistence(timeout: 5)); capture(app, "instruction-" + suffix)
@@ -330,6 +332,15 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(app.buttons["Удалить изменения"].waitForExistence(timeout: 5)); app.buttons["Удалить изменения"].tap()
         app.terminate()
     }
+    // At accessibility sizes lazy rows may not enter the hierarchy until scrolled.
+    @MainActor private func findBelowFold(_ element: XCUIElement, in app: XCUIApplication) {
+        if element.waitForExistence(timeout: 5) { return }
+        for _ in 0..<4 {
+            app.swipeUp(velocity: .slow)
+            if element.waitForExistence(timeout: 1) { return }
+        }
+        XCTFail("Missing element after scrolling: \(element)\n\(app.debugDescription)")
+    }
     @MainActor private func revealAndTap(_ element: XCUIElement, in app: XCUIApplication) {
         XCTAssertTrue(element.waitForExistence(timeout: 5))
         for _ in 0..<16 {
@@ -384,8 +395,9 @@ final class SmokeTests: XCTestCase {
         app.buttons["dismiss-keyboard"].firstMatch.tap()
         capture(app, accessibility ? "active-finish-largest-text" : "active-finish-small")
         revealAndTap(app.buttons["Подтвердить завершение"], in: app)
-        XCTAssertTrue(app.staticTexts["Длительность"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Тренировка прошла хорошо"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Подтвердить завершение"].waitForNonExistence(timeout: 10))
+        findBelowFold(app.staticTexts["Длительность"], in: app)
+        findBelowFold(app.staticTexts["Тренировка прошла хорошо"], in: app)
         app.terminate()
     }
     @MainActor func testProfileKeyboardCancelOnSmallScreen() {

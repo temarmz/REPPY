@@ -138,8 +138,14 @@ extension AppStore {
                     "p_workout_snapshot": try jsonObject(workout), "p_results": payload])
             } catch APIError.conflict {
                 let (remote, stored) = try await AppSnapshotLoader(api: api).workout(id: session.id)
-                guard remote.completed_at == nil else { throw APIError.conflict }
-                if remote.workout_snapshot == workout && stored.sorted(by: { $0.id < $1.id }) == results.sorted(by: { $0.id < $1.id }) {
+                let matchesSubmitted = remote.workout_snapshot == workout && stored.sorted(by: { $0.id < $1.id }) == results.sorted(by: { $0.id < $1.id })
+                // A history correction whose acknowledgement was lost can be
+                // accepted only when the same completed session already has
+                // exactly the submitted snapshot. Never merge divergent history
+                // or let an active editor overwrite a newly completed session.
+                guard remote.completed_at == session.completed_at,
+                      remote.completed_at == nil || matchesSubmitted else { throw APIError.conflict }
+                if matchesSubmitted {
                     saved = remote
                     persistedResults = stored
                 } else {
