@@ -322,7 +322,7 @@ export default function ReppyApp() {
           onVerified={(userId, name) => setVerified({ userId, name, invitation: inviteMatch[1] })}
           profile={auth.profile}
           onPreview={auth.previewInvitation}
-          onSignOut={async () => { await auth.signOut('local'); setVerified(undefined); }}
+          onSignOut={async () => { await auth.signOut(); setVerified(undefined); }}
           onTelegramAccept={async (token) => {
             const completed = await auth.acceptStudentInvitationWithTelegram(token);
             if (!completed) return;

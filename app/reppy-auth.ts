@@ -235,9 +235,10 @@ export function useReppyAuth() {
     await loadProfile(session);
   }, [client, session, loadProfile]);
 
-  const signOut = useCallback(async (scope: 'global' | 'local' = 'global') => {
+  const signOut = useCallback(async () => {
     if (!client) return;
-    const { error: signOutError } = await client.auth.signOut({ scope });
+    // As on iPhone, signing out here must leave other devices signed in.
+    const { error: signOutError } = await client.auth.signOut({ scope: 'local' });
     if (signOutError) throw new Error(signOutError.message);
     setProfile(null);
     setSession(null);

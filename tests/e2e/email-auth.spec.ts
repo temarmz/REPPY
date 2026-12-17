@@ -237,7 +237,9 @@ for (const role of ['student', 'trainer'] as const) {
     await expect(page.getByLabel('Электронная почта')).toBeVisible();
     expect(calls).not.toContain('link-email');
     await page.getByRole('button', { name: 'Выйти из аккаунта' }).click();
+    const logout = page.waitForRequest(request => new URL(request.url()).pathname === '/auth/v1/logout');
     await page.getByRole('alertdialog').getByRole('button', { name: 'Выйти', exact: true }).click();
+    expect(new URL((await logout).url()).searchParams.get('scope')).toBe('local');
     await expect.poll(() => page.evaluate(() => localStorage.getItem('sb-qa-auth-token'))).toBeNull();
     await page.goto('https://app.test/__email__#/' + role);
     await page.reload();
