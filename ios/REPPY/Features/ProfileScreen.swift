@@ -6,6 +6,7 @@ struct ProfileScreen: View {
     @State private var confirmSignOut = false
     @State private var phoneOpen = false
     @State private var emailOpen = false
+    @State private var emailLinked = false
     @State private var user: AuthSession.User?
     @State private var checkError: String?
 
@@ -35,7 +36,7 @@ struct ProfileScreen: View {
             }
             if !store.isDemo {
                 ReppyStack {
-                    ReppyHeading(text: "Почта для входа")
+                    ReppyHeading(text: emailLinked ? "Почта привязана" : "Почта для входа")
                     if let checkError {
                         ReppyText(text: checkError, tone: .error)
                         ReppyButton(title: "Повторить проверку") { Task { await checkIdentity() } }
@@ -60,7 +61,7 @@ struct ProfileScreen: View {
                     } else { ProgressView() }
                 }.task { await checkIdentity() }
                 .sheet(isPresented: $emailOpen, onDismiss: { user = store.api?.session?.user }) {
-                    EmailLinkScreen()
+                    EmailLinkScreen { emailLinked = true }
                 }
                 .sheet(isPresented: $phoneOpen, onDismiss: { user = store.api?.session?.user }) {
                     PhoneAuthScreen(linking: true)
@@ -69,7 +70,8 @@ struct ProfileScreen: View {
             ReppyTelegramStatus()
             ReppyDiagnosticExport()
             ReppyButton(title: store.isDemo ? "Выйти из демо" : "Выйти из аккаунта", kind: .danger, disabled: store.busy) { confirmSignOut = true }
-        }.confirmationDialog("Выйти из аккаунта? Черновики останутся на этом iPhone и будут доступны после входа в тот же аккаунт.", isPresented: $confirmSignOut, titleVisibility: .visible) {
+        }.onDisappear { emailLinked = false }
+        .confirmationDialog("Выйти из аккаунта? Черновики останутся на этом iPhone и будут доступны после входа в тот же аккаунт.", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Выйти", role: .destructive) { Task { await store.signOut() } }
             Button("Отмена", role: .cancel) {}
         }

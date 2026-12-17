@@ -14,6 +14,44 @@ enum EmailIntent: Equatable {
     }
 }
 
+// A send cooldown and a delivered code have different lifetimes. Keep these
+// local to a single sign-in or invitation form. Never persist the code.
+struct EmailCodeDelivery {
+    private var sentTo: String?
+    private var canCreate = false
+    private var expiresAt = Date.distantPast
+    private var limitedAddress: String?
+    private var retryAfter = Date.distantPast
+    private var verifyAfter = Date.distantPast
+
+    mutating func sent(to address: String, intent: EmailIntent, now: Date = .now) {
+        sentTo = address
+        canCreate = intent.canCreate
+        expiresAt = now.addingTimeInterval(600)
+        verifyAfter = .distantPast
+        limit(address, seconds: 60, now: now)
+    }
+
+    mutating func limit(_ address: String, seconds: Int, verifying: Bool = false, now: Date = .now) {
+        let until = now.addingTimeInterval(TimeInterval(seconds))
+        if verifying { verifyAfter = until }
+        retryAfter = limitedAddress == address ? max(retryAfter, until) : until
+        limitedAddress = address
+    }
+
+    func verificationDelay(_ address: String?, now: Date = .now) -> Int {
+        address == sentTo ? max(0, Int(ceil(verifyAfter.timeIntervalSince(now)))) : 0
+    }
+
+    func canResume(_ address: String?, intent: EmailIntent, now: Date = .now) -> Bool {
+        address != nil && sentTo == address && canCreate == intent.canCreate && now < expiresAt
+    }
+
+    func remaining(_ address: String?, now: Date = .now) -> Int {
+        address == limitedAddress ? max(0, Int(ceil(retryAfter.timeIntervalSince(now)))) : 0
+    }
+}
+
 enum EmailAuthError: LocalizedError {
     case rateLimited(seconds: Int), unavailable, service, identity, invalidCode
     var errorDescription: String? {
@@ -21,7 +59,7 @@ enum EmailAuthError: LocalizedError {
         case let .rateLimited(seconds): return "Слишком много попыток. Попробуй снова через \(seconds) с."
         case .unavailable: return "Эта почта уже привязана к другому аккаунту."
         case .service: return "Сервер REPPY временно недоступен. Попробуй ещё раз позже."
-        case .invalidCode: return "Код неверный или устарел. Проверь цифры или запроси новый код."
+        case .invalidCode: return "Код неверный или устарел. Попробуй ещё раз."
         case .identity: return "Не удалось подтвердить почту этого аккаунта. Проверь адрес и повтори попытку."
         }
     }

@@ -4,8 +4,14 @@ import { authServiceError } from './reppy-auth';
 
 const unavailable = 'Не удалось связаться с сервисом. Проверь соединение и попробуй ещё раз.';
 const verificationFailed = 'Не удалось проверить код. Попробуй ещё раз.';
-const invalidCode = 'Код неверный или устарел. Проверь цифры или запроси новый код.';
+const invalidCode = 'Код неверный или устарел. Попробуй ещё раз.';
 const invalidEmail = 'Проверь адрес электронной почты.';
+
+export class EmailRateLimit extends Error {
+  constructor(readonly seconds: number) {
+    super('Слишком много попыток.');
+  }
+}
 
 export class CodeVerificationError extends Error {
   constructor(message: string, readonly invalid = false) {
@@ -62,7 +68,7 @@ export async function linkEmail(accountId: string, email: string, code?: string)
       case 429: {
         const response = await error.context.json().catch(() => null);
         const seconds = response?.retryAfterSeconds;
-        if (Number.isInteger(seconds) && seconds > 0) throw new Error(`Слишком много попыток. Попробуй снова через ${seconds} с.`);
+        if (Number.isInteger(seconds) && seconds > 0) throw new EmailRateLimit(seconds);
         break;
       }
     }

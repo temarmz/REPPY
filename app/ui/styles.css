@@ -841,20 +841,29 @@ body.modal-open .bottom-nav { display: none; }
 .auth-card { width: min(100%, 460px); min-width: 0; overflow-wrap: anywhere; border: 0; border-radius: var(--card-radius); padding: clamp(var(--space-20), 5vw, var(--space-32)); background: var(--surface); box-shadow: none; }
 .auth-logo { display: block; width: var(--size-126); height: auto; }
 .auth-card > :is(.brand-button, .auth-logo) { display: block; margin: 0 0 var(--space-24); }
-.auth-card h1 { margin: var(--space-7) 0 0; font-size: var(--page-title-font-size); line-height: 1.08; }
+.auth-card h1 { margin: 0; font-size: var(--font-size-28); line-height: 1.14; text-wrap: balance; }
+.auth-invitation { display: grid; gap: var(--space-6); }
+.auth-invitation h1 { font-size: var(--font-size-24); }
 .auth-description { margin: var(--space-19) 0 var(--space-26); color: var(--muted); font-size: var(--font-size-14); line-height: 1.55; }
-.auth-card h1 + .auth-form { margin-top: var(--space-24); }
+.auth-card > .auth-form { margin-top: var(--space-20); }
 .auth-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-12); min-width: 0; overflow-wrap: anywhere; }
-.auth-form .auth-description { margin: 0; }
+.auth-form h2 { margin: 0; font-size: var(--font-size-20); }
+.auth-invitation .auth-description, .auth-form .auth-description, .auth-form .form-error { margin: 0; }
+.auth-form .auth-description strong { display: block; color: var(--text-primary); }
+.auth-form .auth-first-time { margin-top: var(--space-16); color: var(--text-primary); font-weight: var(--font-weight-800); }
+.email-countdown, .email-code { font-variant-numeric: tabular-nums; }
+.email-code { font-size: var(--font-size-24); font-weight: var(--font-weight-800); letter-spacing: .22em; }
+.auth-form .form-error { line-height: 1.45; font-size: var(--font-size-14); }
 .auth-form > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-8); }
 .auth-form .field-label { margin: 0; }
-.auth-form .primary-button { width: 100%; min-height: var(--control-height-large); margin-top: var(--space-4); }
+.auth-form .text-input:not(:focus):not([aria-invalid="true"]) { --field-outline: var(--field-placeholder); }
+.auth-form :is(.primary-button, .wide-secondary) { width: 100%; min-height: var(--control-height-large); }
 .auth-form button:disabled { cursor: not-allowed; opacity: .6; }
 .auth-card > .wide-secondary { margin-top: var(--space-18); }
 .email-offer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-14); margin-block: var(--card-list-gap); padding: var(--space-16); border-radius: var(--card-radius); background: var(--surface); overflow-wrap: anywhere; }
 .email-offer:first-child { margin-top: 0; }
 .email-offer h2 { margin: 0; font-size: var(--font-size-18); }
-.email-offer p { margin: var(--space-5) 0 0; color: var(--text-secondary); font-size: var(--font-size-14); line-height: 1.4; }
+.email-offer > div > p { margin: var(--space-5) 0 0; color: var(--text-secondary); font-size: var(--font-size-14); line-height: 1.4; }
 .email-offer-actions { display: flex; flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-8); }
 .email-offer .auth-form { width: min(100%, 460px); margin-inline: auto; }
 @media (max-width: 700px) {
@@ -2471,7 +2480,9 @@ button[data-ui-size="large"] { min-height: var(--control-height-large); }
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
+html[data-theme] .auth-form .text-input[aria-invalid="true"],
 :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--error-color); }
+html[data-theme] .auth-form .text-input[aria-invalid="true"]:focus-visible { border-color: var(--error-color); outline-color: var(--error-color); box-shadow: none; }
 :is(input, select, textarea):disabled { cursor: not-allowed; opacity: .45; }
 .design-kit-field-grid { margin-top: var(--space-16); }
 .design-kit-metrics { display: flex; flex-wrap: wrap; gap: var(--space-20); }

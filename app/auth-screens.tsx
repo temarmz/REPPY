@@ -199,9 +199,9 @@ function OpenInvitation({ onCancel }: { onCancel: () => void }) {
     if (!token) setInvalid(true);
     else go('/invite/' + token);
   }}>
-    <Box><TextField id="invitation" label="Ссылка от тренера" autoFocus autoComplete="off" autoCapitalize="none" spellCheck={false}
+    <Box><TextField id="invitation" label="Вставь ссылку от тренера" aria-invalid={invalid} aria-describedby={invalid ? 'invitation-error' : undefined} autoFocus autoComplete="off" autoCapitalize="none" spellCheck={false}
       required value={link} onChange={event => { setLink(event.target.value); setInvalid(false); }} /></Box>
-    {invalid && <FormError>Вставь полную ссылку из приглашения.</FormError>}
+    {invalid && <FormError><Inline id="invitation-error">Вставь полную ссылку из приглашения.</Inline></FormError>}
     <ActionButton type="submit" disabled={!link.trim()}>Открыть приглашение</ActionButton>
     <ActionButton variant="secondary" onClick={onCancel}>Назад</ActionButton>
   </Form>;
@@ -287,17 +287,22 @@ export function AccountScreen({
     <Page className="auth-screen">
       <Section className="auth-card">
         <AuthBrand onHome={onHome} />
-        <PageTitle>{mode === 'invite' ? 'Приглашение' : register ? 'Регистрация тренера' : 'Вход'}</PageTitle>
-        {initialError && <FormError>{initialError}</FormError>}
-        {mode === 'invite' ? <OpenInvitation onCancel={() => setMode('email')} /> :
-          <EmailAccess key={String(register)} initialName={register ? '' : undefined} onVerified={register ? onRegisteredEmail : undefined}>
+        {mode === 'invite' ? <>
+          <PageTitle>Приглашение</PageTitle>
+          <OpenInvitation onCancel={() => setMode('email')} />
+        </> : <EmailAccess key={String(register)} initialName={register ? '' : undefined} onVerified={register ? onRegisteredEmail : undefined}
+          header={<>
+            <PageTitle>{register ? 'Регистрация тренера' : 'Вход'}</PageTitle>
+            {initialError && <FormError>{initialError}</FormError>}
+          </>}>
             {register ? <>
               <Paragraph className="auth-description">Уже есть кабинет? Войди прежним способом и привяжи почту в профиле.</Paragraph>
               <ActionButton variant="secondary" onClick={() => go('/auth/sign-in')}>Вернуться ко входу</ActionButton>
             </> : <>
-              <ActionButton variant="secondary" onClick={() => go('/auth/register-trainer')}>Зарегистрироваться как тренер</ActionButton>
-              <ActionButton variant="secondary" onClick={() => setMode('invite')}>У меня есть приглашение</ActionButton>
-              <ActionButton variant="secondary" onClick={() => setMode('other')}>Другие способы входа</ActionButton>
+              <ActionButton variant="secondary" onClick={() => setMode('other')}>Telegram и другие способы</ActionButton>
+              <Paragraph className="auth-description auth-first-time">Впервые в REPPY?</Paragraph>
+              <ActionButton variant="secondary" onClick={() => go('/auth/register-trainer')}>Регистрация тренера</ActionButton>
+              <ActionButton variant="secondary" onClick={() => setMode('invite')}>Ученик по приглашению</ActionButton>
             </>}
           </EmailAccess>}
       </Section>
@@ -325,7 +330,7 @@ export function AccountScreen({
           <ActionButton variant={codeFirst ? 'secondary' : 'primary'} icon={codeFirst ? undefined : 'arrow-right'} disabled={busy} onClick={() => void signIn(resumable)}>{busy ? 'Открываем Telegram…' : resumable ? 'Повторить вход' : telegramRedirectError() ? 'Войти заново' : 'Продолжить через Telegram'}</ActionButton>
           {resumable && <ActionButton variant="secondary" icon="history" disabled={busy} onClick={() => void signIn()}>Войти заново</ActionButton>}
           {!codeFirst && codeAction}
-          <Paragraph className="auth-description">REPPY откроет уже привязанный кабинет тренера или ученика. Для первого входа ученику нужна ссылка-приглашение от тренера.</Paragraph>
+          <Paragraph className="auth-description">После входа привяжи почту в профиле.</Paragraph>
         </PhoneAccess> : <Form className="auth-form" onSubmit={create}>
           <Paragraph className="auth-description">Аккаунта ещё нет. Проверь имя и создай кабинет тренера — повторно открывать Telegram не нужно.</Paragraph>
           <Box><TextField id="trainer-telegram-name" label="Имя тренера" autoComplete="name" minLength={2} maxLength={120} required value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></Box>
@@ -488,12 +493,18 @@ export function SupabaseInvitationScreen({
     return <LoadingScreen message="Проверяем приглашение…" />;
   }
 
+  const invitationHeader = <Box className="auth-invitation">
+    <Paragraph className="auth-description">Тебя приглашает</Paragraph>
+    <PageTitle>{preview.trainerName}</PageTitle>
+    <Paragraph className="auth-description">Ссылка действует до {new Intl.DateTimeFormat('ru-RU', {
+      day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+    }).format(new Date(preview.expiresAt))}</Paragraph>
+  </Box>;
   return (
     <Page className="auth-screen">
       <Section className="auth-card">
         <AuthBrand onHome={onHome} />
-        <PageTitle>Тебя приглашает {preview.trainerName}</PageTitle>
-        <Paragraph className="auth-description">Ссылка действует до {new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long', timeStyle: 'short' }).format(new Date(preview.expiresAt))}.</Paragraph>
+        {(userId || other) && invitationHeader}
         {userId ? (
           <Box className="auth-form">
             {profile && <Paragraph className="auth-description">Аккаунт: {profile.displayName}</Paragraph>}
@@ -505,7 +516,7 @@ export function SupabaseInvitationScreen({
             <ActionButton icon="check" disabled={busy || profile?.role === 'trainer' || (newStudent && Array.from(displayName.trim()).length < 2)}
               onClick={() => void accept()}>Принять приглашение</ActionButton>
             <ActionButton variant="secondary" disabled={busy} onClick={() => void accept(true)}>Войти в другой аккаунт</ActionButton>
-            <ActionButton variant="secondary" disabled={busy} onClick={onHome}>Отмена</ActionButton>
+            <ActionButton variant="secondary" disabled={busy} onClick={onHome}>Закрыть приглашение</ActionButton>
           </Box>
         ) : other ? (
           <PhoneAccess disabled={busy} beforeSend={() => onPreview(token)}>
@@ -514,11 +525,11 @@ export function SupabaseInvitationScreen({
             <ActionButton variant="secondary" disabled={busy} onClick={() => setOther(false)}>Войти по почте</ActionButton>
           </PhoneAccess>
         ) : (
-          <EmailAccess key={String(login)} beforeSend={() => onPreview(token)}
+          <EmailAccess key={String(login)} header={invitationHeader} beforeSend={() => onPreview(token)}
             initialName={login ? undefined : preview.studentName} onVerified={onVerified}>
-            {!login && <Paragraph className="auth-description">Уже есть аккаунт?</Paragraph>}
-            <ActionButton variant="secondary" onClick={() => setLogin(!login)}>{login ? 'Я новый ученик' : 'Войти'}</ActionButton>
-            <ActionButton variant="secondary" onClick={() => setOther(true)}>Другие способы входа</ActionButton>
+            <ActionButton variant="secondary" onClick={() => setLogin(!login)}>{login ? 'Я новый ученик' : 'Уже есть аккаунт? Войти'}</ActionButton>
+            <ActionButton variant="secondary" onClick={() => setOther(true)}>Telegram и другие способы</ActionButton>
+            <ActionButton variant="secondary" onClick={() => go('/auth/sign-in', true)}>Закрыть приглашение</ActionButton>
           </EmailAccess>
         )}
       </Section>

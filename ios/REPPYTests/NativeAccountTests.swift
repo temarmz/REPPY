@@ -148,6 +148,27 @@ private final class NotesTestServer {
 }
 
 @MainActor final class NativeAccountTests: XCTestCase {
+    func testEmailDeliveryAndResendUseSeparateDeadlines() {
+        var delivery = EmailCodeDelivery()
+        let address = "test@example.com"
+        let now = Date()
+        delivery.limit(address, seconds: 20, now: now)
+        XCTAssertFalse(delivery.canResume(address, intent: .login, now: now))
+        delivery.sent(to: address, intent: .login, now: now)
+        XCTAssertEqual(delivery.remaining(address, now: now.addingTimeInterval(1)), 59)
+        XCTAssertEqual(delivery.remaining("other@example.com", now: now), 0)
+        XCTAssertFalse(delivery.canResume("other@example.com", intent: .login, now: now))
+        XCTAssertFalse(delivery.canResume(address, intent: .trainer(name: "Анна"), now: now))
+        XCTAssertTrue(delivery.canResume(address, intent: .login, now: now.addingTimeInterval(59)))
+        delivery.limit(address, seconds: 5, verifying: true, now: now.addingTimeInterval(10))
+        XCTAssertEqual(delivery.verificationDelay(address, now: now.addingTimeInterval(11)), 4)
+        XCTAssertEqual(delivery.verificationDelay(address, now: now.addingTimeInterval(15)), 0)
+        XCTAssertEqual(delivery.remaining(address, now: now.addingTimeInterval(15)), 45)
+        XCTAssertEqual(delivery.remaining(address, now: now.addingTimeInterval(60)), 0)
+        XCTAssertTrue(delivery.canResume(address, intent: .login, now: now.addingTimeInterval(599)))
+        XCTAssertFalse(delivery.canResume(address, intent: .login, now: now.addingTimeInterval(600)))
+    }
+
     func testCatalogRefreshPreservesSnapshotsRepeatsAndProgressForBothRoles() async throws {
         let (store, notes, account, transport) = try fixture(NotesTestServer())
         defer { cleanup(notes, account, transport) }
@@ -225,7 +246,7 @@ private final class NotesTestServer {
         let api = try XCTUnwrap(store.api)
         let email = "test@example.com"
         let unknown = "Не удалось проверить код. Попробуй ещё раз."
-        let invalid = "Код неверный или устарел. Проверь цифры или запроси новый код."
+        let invalid = "Код неверный или устарел. Попробуй ещё раз."
         for (status, payload, expected) in [
             (403, ["code": "otp_expired"], invalid),
             (400, ["error_code": "otp_expired"], invalid),

@@ -26,11 +26,13 @@ struct SignInScreen: View {
         ReppyAuthPage {
             if let error = store.error { ReppyStatus(message: error, error: true) }
             if !store.networkAvailable { ReppyStatus(message: "Нет подключения к интернету. Подключись к сети, чтобы войти.") }
-            if invited && !store.isTrainer {
+            if invited && !store.isTrainer && !enteringCode {
                 if let preview {
-                    ReppyAuthIntro(title: "Тебя приглашает " + preview.trainerName)
-                    if let expiry = ReppyDate.parse(preview.expiresAt) {
-                        ReppyCaption(text: "Приглашение действует до " + expiry.formatted(.dateTime.day().month(.wide).hour().minute().locale(Locale(identifier: "ru_RU"))))
+                    ReppyStack(compact: true) {
+                        ReppyAuthIntro(title: preview.trainerName, eyebrow: "Тебя приглашает")
+                        if let expiry = ReppyDate.parse(preview.expiresAt) {
+                            ReppyCaption(text: "Ссылка действует до " + expiry.formatted(.dateTime.day().month(.abbreviated).hour().minute().locale(Locale(identifier: "ru_RU"))))
+                        }
                     }
                 } else if let invitationError {
                     ReppyStatus(message: invitationError.message, error: true, actionTitle: invitationError.canRetry ? "Проверить ещё раз" : nil) {
@@ -91,7 +93,9 @@ struct SignInScreen: View {
     }
 
     @ViewBuilder private var emailEntry: some View {
-        if !invited {
+        if enteringCode {
+            ReppyAuthIntro(title: "Код из письма", showBrand: false)
+        } else if !invited {
             ReppyAuthIntro(title: registering ? "Регистрация тренера" : "Вход")
         }
         if !enteringCode && (registering || (invited && !existing)) {
@@ -99,19 +103,17 @@ struct SignInScreen: View {
         }
         EmailAuthForm(intent: intent, enteringCode: $enteringCode).id(store.invitation)
         if !enteringCode {
-            if invited {
-                ReppyButton(title: existing ? "Я новый ученик" : "Уже есть аккаунт? Войти") { existing.toggle() }
-            } else if registering {
-                ReppyButton(title: "Вернуться ко входу") { registering = false }
-            } else {
-                ReppyButton(title: "Зарегистрироваться как тренер") { registering = true; alternatives = false }
-                invitationButton
-            }
             if registering {
+                ReppyButton(title: "Вернуться ко входу") { registering = false }
                 ReppyCaption(text: "Уже есть кабинет? Войди прежним способом и привяжи почту в профиле.")
             } else {
-                ReppyButton(title: "Другие способы входа", icon: alternatives ? "chevron.up" : "chevron.down") { alternatives.toggle() }
+                if invited {
+                    ReppyButton(title: existing ? "Я новый ученик" : "Уже есть аккаунт? Войти") { existing.toggle() }
+                }
+                ReppyButton(title: "Telegram и другие способы", icon: alternatives ? "chevron.up" : "chevron.down") { alternatives.toggle() }
+                    .accessibilityValue(alternatives ? "Развёрнуто" : "Свёрнуто")
                 if alternatives {
+                    ReppyCaption(text: "Входил через Telegram? Войди как раньше и привяжи почту в профиле.")
                     ReppyButton(title: telegramTitle, icon: "paperplane.fill",
                                 disabled: store.api == nil || !store.networkAvailable) { Task { await store.login() } }
                     if store.phoneEnabled {
@@ -120,6 +122,13 @@ struct SignInScreen: View {
                         }
                     }
                     if !invited { ReppyButton(title: "Посмотреть демо") { demoOpen = true } }
+                }
+                if !invited {
+                    ReppyStack {
+                        ReppyHeading(text: "Впервые в REPPY?")
+                        ReppyButton(title: "Регистрация тренера", icon: "person.badge.plus") { registering = true; alternatives = false }
+                        invitationButton
+                    }
                 }
             }
         }
@@ -166,7 +175,7 @@ struct SignInScreen: View {
     }
 
     private var invitationButton: some View {
-        ReppyButton(title: invited ? "Изменить приглашение" : "У меня есть приглашение", icon: "link") {
+        ReppyButton(title: invited ? "Изменить приглашение" : "Ученик по приглашению", icon: "link") {
             invitationDraft = store.invitation
             invitationOpen = true
         }
@@ -175,12 +184,13 @@ struct SignInScreen: View {
     private var invitationSheet: some View {
         NavigationStack {
             ReppyPage(back: true, title: "Приглашение") {
-                ReppyCaption(text: "Вставь ссылку или токен, который прислал тренер.")
+                ReppyCaption(text: "Вставь ссылку от тренера")
                 ReppyInvitationInput(text: $invitationDraft)
                 if !invitationDraft.isEmpty && InvitationToken.parse(invitationDraft) == nil {
                     ReppyText(text: "Проверь ссылку приглашения.", tone: .error)
                 }
-            }.reppyFormActions(saveTitle: "Готово", disabled: InvitationToken.parse(invitationDraft) == nil, hasChanges: false, save: {
+            }.environment(\.authControls, true)
+            .reppyFormActions(saveTitle: "Готово", disabled: InvitationToken.parse(invitationDraft) == nil, hasChanges: false, save: {
                 guard let token = InvitationToken.parse(invitationDraft) else { return }
                 store.openInvitation(token)
                 invitationOpen = false

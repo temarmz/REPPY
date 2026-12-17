@@ -507,7 +507,7 @@ final class ScreenAuditTests: XCTestCase {
             let app = XCUIApplication(); app.launchArguments = ["--demo-trainer", "-appearance", theme, "--audit-screen", "repeat"]; app.launch()
             XCTAssertTrue(app.navigationBars["Выбрать тренировку"].waitForExistence(timeout: 15)); capture(app, "picker-title-" + theme); app.terminate()
             app.launchArguments = ["--audit-sign-in", "-appearance", theme]; app.launch()
-            XCTAssertTrue(app.buttons["У меня есть приглашение"].waitForExistence(timeout: 15)); app.buttons["У меня есть приглашение"].tap()
+            XCTAssertTrue(app.buttons["Ученик по приглашению"].waitForExistence(timeout: 15)); app.buttons["Ученик по приглашению"].tap()
             XCTAssertTrue(app.navigationBars["Приглашение"].waitForExistence(timeout: 5)); capture(app, "invitation-title-" + theme); app.terminate()
         }
     }
@@ -553,8 +553,8 @@ final class ScreenAuditTests: XCTestCase {
             let app = XCUIApplication()
             app.launchArguments = ["--audit-sign-in", "--audit-phone-auth", "-appearance", theme]
             app.launch()
-            XCTAssertTrue(app.buttons["Другие способы входа"].waitForExistence(timeout: 15))
-            app.buttons["Другие способы входа"].tap()
+            XCTAssertTrue(app.buttons["Telegram и другие способы"].waitForExistence(timeout: 15))
+            app.buttons["Telegram и другие способы"].tap()
             let login = app.buttons["Войти по телефону"]
             XCTAssertTrue(login.waitForExistence(timeout: 15))
             guard login.isEnabled else { throw XCTSkip("Configure public Supabase settings to enable sign-in") }
@@ -586,13 +586,13 @@ final class ScreenAuditTests: XCTestCase {
         XCTAssertTrue(send.isEnabled)
         capture(app, "email-error-dns")
         send.tap()
-        let code = app.textFields["Код из письма"]
+        let code = app.textFields["Введи 6 цифр"]
         XCTAssertTrue(code.waitForExistence(timeout: 5))
         code.tap(); code.typeText("123456")
         XCTAssertTrue(app.staticTexts["Сервер REPPY временно недоступен. Попробуй ещё раз позже."].waitForExistence(timeout: 5))
         XCTAssertEqual(code.value as? String, "123456")
         capture(app, "email-error-service")
-        app.buttons["Подтвердить"].tap()
+        app.buttons["Проверить ещё раз"].tap()
         XCTAssertTrue(app.buttons["Ученики"].waitForExistence(timeout: 8))
         app.terminate()
     }
@@ -613,7 +613,7 @@ final class ScreenAuditTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--audit-email-auth", "--audit-preview-connection", "-appearance", "dark"]
         app.launch()
-        let open = app.buttons["У меня есть приглашение"]
+        let open = app.buttons["Ученик по приглашению"]
         XCTAssertTrue(open.waitForExistence(timeout: 10))
         open.tap()
         let input = app.textFields["Приглашение"]
@@ -680,11 +680,13 @@ final class ScreenAuditTests: XCTestCase {
         XCTAssertTrue(app.textFields["Электронная почта"].waitForExistence(timeout: 5))
         capture(app, "email-offer-sheet")
         requestEmailCode(app)
-        let code = app.textFields["Код из письма"]
+        let code = app.textFields["Введи 6 цифр"]
         code.tap(); code.typeText("123456")
         XCTAssertTrue(code.waitForNonExistence(timeout: 6))
         XCTAssertTrue(app.buttons["Профиль"].waitForExistence(timeout: 6))
         XCTAssertFalse(title.exists)
+        XCTAssertTrue(app.staticTexts["Почта привязана"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["test@example.com"].exists)
         capture(app, "email-offer-complete")
         app.buttons["Профиль"].tap()
         XCTAssertTrue(app.staticTexts["test@example.com"].waitForExistence(timeout: 6))
@@ -726,11 +728,13 @@ final class ScreenAuditTests: XCTestCase {
         link.tap()
         XCTAssertTrue(app.textFields["Электронная почта"].waitForExistence(timeout: 5))
         requestEmailCode(app)
-        let code = app.textFields["Код из письма"]
+        let code = app.textFields["Введи 6 цифр"]
         code.tap(); code.typeText("123450")
-        XCTAssertTrue(app.staticTexts["Код неверный или устарел. Проверь цифры или запроси новый код."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Код неверный или устарел. Попробуй ещё раз."].waitForExistence(timeout: 5))
         capture(app, "email-invalid-code")
-        code.tap(); code.typeText(XCUIKeyboardKey.delete.rawValue + "6")
+        XCTAssertEqual(code.value as? String ?? "", "")
+        code.typeText("123 456")
+        XCTAssertTrue(app.staticTexts["Почта привязана"].waitForExistence(timeout: 7))
         XCTAssertTrue(app.staticTexts["test@example.com"].waitForExistence(timeout: 7))
         XCTAssertFalse(app.buttons["Привязать почту"].exists)
         capture(app, "email-linked")
@@ -743,7 +747,7 @@ final class ScreenAuditTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.textFields["Электронная почта"].waitForExistence(timeout: 10))
         capture(app, "email-large-text")
-        let alternatives = app.buttons["Другие способы входа"]
+        let alternatives = app.buttons["Telegram и другие способы"]
         for _ in 0..<10 { if alternatives.isHittable { break }; app.swipeUp() }
         XCTAssertTrue(alternatives.isHittable)
         alternatives.tap()
@@ -754,19 +758,100 @@ final class ScreenAuditTests: XCTestCase {
         app.terminate()
     }
 
+    @MainActor func testEmailLongAddressAndResend() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--audit-email-auth", "-appearance", "dark"]
+        app.launch()
+        let field = app.textFields["Электронная почта"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        let long = "reppy.trainer.with.an.extended.address.for.testing@example.com"
+        field.tap(); field.typeText(long)
+        app.buttons["dismiss-keyboard"].firstMatch.tap()
+        app.buttons["Получить код"].tap()
+        let code = app.textFields["Введи 6 цифр"]
+        XCTAssertTrue(code.waitForExistence(timeout: 5))
+        capture(app, "email-long-email")
+        let resend = app.buttons["Отправить ещё раз"]
+        XCTAssertTrue(resend.waitForExistence(timeout: 65))
+        app.buttons["Изменить почту"].tap()
+        let resume = app.buttons["Ввести код"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        resume.tap()
+        XCTAssertTrue(resend.waitForExistence(timeout: 5))
+        capture(app, "email-resend")
+        resend.tap()
+        XCTAssertTrue(app.staticTexts["email-countdown"].waitForExistence(timeout: 5))
+        XCTAssertFalse(resend.exists)
+        app.terminate()
+    }
+
+    @MainActor func testEmailRateLimitedVerificationWaitsForRetry() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--audit-email-auth", "--audit-verify-limit", "-appearance", "light"]
+        app.launch()
+        XCTAssertTrue(app.textFields["Электронная почта"].waitForExistence(timeout: 10))
+        requestEmailCode(app)
+        let code = app.textFields["Введи 6 цифр"]
+        code.typeText("123456")
+        XCTAssertTrue(app.staticTexts["email-verify-countdown"].waitForExistence(timeout: 5))
+        let retry = app.buttons["Проверить ещё раз"]
+        XCTAssertFalse(retry.exists)
+        XCTAssertEqual(code.value as? String, "123456")
+        capture(app, "email-cooldown")
+        XCTAssertTrue(retry.waitForExistence(timeout: 8))
+        retry.tap()
+        XCTAssertTrue(app.buttons["Ученики"].waitForExistence(timeout: 8))
+        app.terminate()
+    }
+
+    @MainActor func testEmailReturnToCode() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--audit-email-auth", "-appearance", "light"]
+        app.launch()
+        let field = app.textFields["Электронная почта"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        let more = app.buttons["Telegram и другие способы"]
+        more.tap()
+        capture(app, "email-login-options")
+        more.tap()
+        requestEmailCode(app)
+        let code = app.textFields["Введи 6 цифр"]
+        capture(app, "email-login-code")
+        code.typeText("123450")
+        let invalid = app.staticTexts["Код неверный или устарел. Попробуй ещё раз."]
+        XCTAssertTrue(invalid.waitForExistence(timeout: 5))
+        app.buttons["Изменить почту"].tap()
+        XCTAssertFalse(invalid.exists)
+        let resume = app.buttons["Ввести код"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        capture(app, "email-address-change")
+        field.tap(); field.typeText("x")
+        XCTAssertTrue(app.buttons["Получить код"].isEnabled)
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        resume.tap()
+        XCTAssertTrue(code.waitForExistence(timeout: 5))
+        XCTAssertEqual(code.value as? String ?? "", "")
+        XCTAssertTrue(app.staticTexts["email-countdown"].exists)
+        XCTAssertFalse(invalid.exists)
+        code.typeText("123456")
+        XCTAssertTrue(app.buttons["Ученики"].waitForExistence(timeout: 8))
+        app.terminate()
+    }
+
     @MainActor func testEmailTrainerAndInvitation() {
         let app = XCUIApplication()
         app.launchArguments = ["--audit-email-auth", "-appearance", "light"]
         app.launch()
-        XCTAssertTrue(app.buttons["Зарегистрироваться как тренер"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Регистрация тренера"].waitForExistence(timeout: 15))
         capture(app, "email-login")
-        app.buttons["Зарегистрироваться как тренер"].tap()
+        app.buttons["Регистрация тренера"].tap()
         let name = app.textFields["Имя и фамилия"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         capture(app, "email-registration")
         name.tap(); name.typeText("Анна Петрова")
         requestEmailCode(app)
-        let code = app.textFields["Код из письма"]
+        let code = app.textFields["Введи 6 цифр"]
         capture(app, "email-code")
         code.tap(); code.typeText("123456")
         XCTAssertTrue(app.buttons["Пригласить ученика"].waitForExistence(timeout: 8))
@@ -792,6 +877,7 @@ final class ScreenAuditTests: XCTestCase {
         capture(app, "email-invitation")
         name.tap(); name.typeText(" Иванова")
         requestEmailCode(app)
+        capture(app, "email-invitation-code")
         code.tap(); code.typeText("123456")
         let accept = app.buttons["Принять приглашение"]
         XCTAssertTrue(accept.waitForExistence(timeout: 5))
@@ -808,21 +894,23 @@ final class ScreenAuditTests: XCTestCase {
         field.tap(); field.typeText("test@example.com")
         app.buttons["dismiss-keyboard"].firstMatch.tap()
         app.buttons["Получить код"].tap()
-        XCTAssertTrue(app.textFields["Код из письма"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Отправить повторно через")).firstMatch.isEnabled)
+        XCTAssertTrue(app.textFields["Введи 6 цифр"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["email-countdown"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Отправить ещё раз"].exists)
+        XCTAssertFalse(app.buttons["Подтвердить"].exists)
     }
 
     @MainActor func testAuthenticationInventory() {
         for theme in ["light", "dark"] {
             let app = XCUIApplication(); app.launchArguments = ["--audit-sign-in", "-appearance", theme]; app.launch()
             XCTAssertTrue(app.textFields["Электронная почта"].waitForExistence(timeout: 15)); capture(app, "auth-" + theme + "-sign-in")
-            app.buttons["У меня есть приглашение"].tap()
+            app.buttons["Ученик по приглашению"].tap()
             XCTAssertTrue(app.textFields["Приглашение"].waitForExistence(timeout: 5)); capture(app, "auth-" + theme + "-invitation")
             app.textFields["Приглашение"].tap(); app.textFields["Приглашение"].typeText("draft-token")
             app.buttons["dismiss-keyboard"].firstMatch.tap()
             app.navigationBars.buttons["Назад"].tap()
-            XCTAssertTrue(app.buttons["У меня есть приглашение"].waitForExistence(timeout: 5))
-            app.buttons["Другие способы входа"].tap()
+            XCTAssertTrue(app.buttons["Ученик по приглашению"].waitForExistence(timeout: 5))
+            app.buttons["Telegram и другие способы"].tap()
             if !app.buttons["Посмотреть демо"].isHittable { app.swipeUp() }
             app.buttons["Посмотреть демо"].tap()
             XCTAssertTrue(app.buttons["Демо тренера"].waitForExistence(timeout: 5)); capture(app, "auth-" + theme + "-demo")

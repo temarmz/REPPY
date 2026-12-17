@@ -139,8 +139,8 @@ export default function ReppyApp() {
   const completion = email && verified?.userId === auth.session?.user.id ? verified : undefined;
   const profileId = auth.profile?.id;
   const user = auth.session?.user;
-  const linkAccountId = auth.enabled && profileId && user?.id === profileId &&
-    (!user.email || user.email.toLowerCase().endsWith('@users.reppy.invalid')) ? profileId : undefined;
+  const emailAccountId = auth.enabled && profileId && user?.id === profileId &&
+    (email || !user.email || user.email.toLowerCase().endsWith('@users.reppy.invalid')) ? profileId : undefined;
   const profileRole = auth.profile?.role;
   const remoteRepository = useMemo(() => {
     const client = getSupabaseClient();
@@ -427,14 +427,16 @@ export default function ReppyApp() {
         </Box>
       </Page>;
     }
-    const homeOffer = linkAccountId && route === `/${area}`
-      ? <ProfileEmail accountId={linkAccountId} offer online={online} /> : null;
+    // Retained tabs must discard the draft and inline confirmation when leaving the screen.
+    const emailAccess = (offer: boolean) => emailAccountId
+      ? <ProfileEmail key={emailAccountId + path} accountId={emailAccountId} email={email} offer={offer} online={online} /> : null;
+    const homeOffer = route === `/${area}` ? emailAccess(true) : null;
     const profileStudent = area === 'student' ? findStudent(data, data.activeStudentId) : undefined;
     const accountSettings = <ProfileSettings
       details={profileStudent ? <AthleteDetails student={profileStudent} onSave={(student) => dispatch({ type: 'student.update', student })} alwaysExpanded /> : undefined}
       summary={profileStudent ? <StudentSubscriptionCards data={data} student={profileStudent} /> : undefined}
       accountMode={auth.enabled}
-      accountId={linkAccountId}
+      emailAccess={emailAccess(false)}
       confirmedPhone={auth.session?.user.phone_confirmed_at ? auth.session.user.phone : undefined}
       account={auth.profile ? {
         displayName: auth.profile.displayName,
@@ -695,7 +697,7 @@ function AthleteDetails({ student, onSave, alwaysExpanded = false, compact = fal
   );
 }
 
-function ProfileSettings({ accountId, confirmedPhone, details, summary, accountMode, account, theme, followsSystem, onToggleTheme, onSwitchRole, onReset, onSignOut, onOpenDesignKit, onOpenExerciseLibrary, onConnectTelegram, onLoadTelegramConnection }: { accountId?: string; confirmedPhone?: string; details?: ReactNode; summary?: ReactNode; accountMode: boolean; account: { displayName: string; role: 'trainer' | 'student'; email: string }; theme: AppTheme; followsSystem: boolean; onToggleTheme: (system?: boolean) => void; onSwitchRole?: () => void; onReset: () => void; onSignOut?: () => Promise<void>; onOpenDesignKit?: () => void; onOpenExerciseLibrary?: () => void; onConnectTelegram?: () => Promise<void>; onLoadTelegramConnection?: () => Promise<TelegramConnection> }) {
+function ProfileSettings({ emailAccess, confirmedPhone, details, summary, accountMode, account, theme, followsSystem, onToggleTheme, onSwitchRole, onReset, onSignOut, onOpenDesignKit, onOpenExerciseLibrary, onConnectTelegram, onLoadTelegramConnection }: { emailAccess: ReactNode; confirmedPhone?: string; details?: ReactNode; summary?: ReactNode; accountMode: boolean; account: { displayName: string; role: 'trainer' | 'student'; email: string }; theme: AppTheme; followsSystem: boolean; onToggleTheme: (system?: boolean) => void; onSwitchRole?: () => void; onReset: () => void; onSignOut?: () => Promise<void>; onOpenDesignKit?: () => void; onOpenExerciseLibrary?: () => void; onConnectTelegram?: () => Promise<void>; onLoadTelegramConnection?: () => Promise<TelegramConnection> }) {
   const [resetConfirmationOpen, setResetConfirmationOpen] = useState(false);
   const [signOutConfirmation, setSignOutConfirmation] = useState(false);
   const [signOutBusy, setSignOutBusy] = useState(false);
@@ -753,9 +755,7 @@ function ProfileSettings({ accountId, confirmedPhone, details, summary, accountM
     <>
     <Section className="profile-identity-card" aria-label="Личные данные">
       <Section className="account-details" aria-label="Данные аккаунта"><InitialsAvatar className="account-avatar" name={account.displayName} length={1} /><Box><Strong>{account.displayName}</Strong><Small>{account.role === 'trainer' ? 'Тренер' : 'Ученик'}</Small>{account.email && <Inline>{account.email}</Inline>}</Box></Section>
-        {accountMode && !account.email && (accountId
-          ? <ProfileEmail accountId={accountId} />
-          : <Paragraph>Почта ещё не подтверждена.</Paragraph>)}
+        {accountMode && (emailAccess ?? (!account.email && <Paragraph>Почта ещё не подтверждена.</Paragraph>))}
         {accountMode && onConnectTelegram && (telegramConnection?.connected ? <Box className="telegram-connection-status"><Icon name="check" /><Inline><Strong>Telegram подключён</Strong>{telegramConnection.username && <Small>@{telegramConnection.username}</Small>}</Inline></Box> : <ActionButton variant="secondary" icon="arrow-up-right" disabled={telegramBusy || telegramStatusLoading} onClick={() => void connectTelegram()}>{telegramStatusLoading ? 'Проверяем Telegram…' : telegramBusy ? 'Создаём ссылку…' : 'Подключить Telegram'}</ActionButton>)}
         {accountMode && phoneAuthEnabled && (confirmedPhone
           ? <Box className="telegram-connection-status"><Icon name="check" /><Inline><Strong>Телефон для входа</Strong><Small>••• ••• {confirmedPhone.slice(-4)}</Small></Inline></Box>

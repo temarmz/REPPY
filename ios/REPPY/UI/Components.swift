@@ -123,18 +123,25 @@ struct ReppyNumber: View {
     var value: String
     var body: some View { Text(value).reppyTypography(.number).monospacedDigit() }
 }
+extension EnvironmentValues {
+    @Entry var authControls = false
+}
+
 enum ActionKind { case primary, secondary, danger }
 struct ReppyButtonStyle: ButtonStyle {
     var kind: ActionKind = .secondary
     var compact = false
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.authControls) private var auth
     func makeBody(configuration: Configuration) -> some View {
+        let subdued = auth && !enabled
+        let primary = kind == .primary
         configuration.label.reppyTypography(.button).multilineTextAlignment(.center)
             .frame(maxWidth: .infinity).padding(.horizontal, ReppyMetrics.controlPadding).padding(.vertical, ReppyMetrics.space8)
-            .frame(minHeight: compact ? ReppyMetrics.compact : ReppyMetrics.control)
-            .foregroundStyle(kind == .primary ? ReppyTheme.selectedText : (kind == .danger ? ReppyTheme.error : ReppyTheme.text))
-            .background(kind == .primary ? ReppyTheme.lime : ReppyTheme.button, in: RoundedRectangle(cornerRadius: ReppyMetrics.radius))
-            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+            .frame(minHeight: compact ? ReppyMetrics.compact : auth ? ReppyMetrics.fieldHeight : ReppyMetrics.control)
+            .foregroundStyle(subdued ? ReppyTheme.secondary : primary ? ReppyTheme.selectedText : kind == .danger ? ReppyTheme.error : ReppyTheme.text)
+            .background(primary ? (subdued ? ReppyTheme.lime.opacity(0.20) : ReppyTheme.lime) : ReppyTheme.button, in: RoundedRectangle(cornerRadius: ReppyMetrics.radius))
+            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : auth ? 1 : 0.4)
     }
 }
 struct ReppyButton: View {
@@ -181,6 +188,7 @@ struct ReppyLink<Destination: View>: View {
     }
 }
 struct ReppyField: View {
+    @Environment(\.authControls) private var auth
     var title: String
     @Binding var text: String
     var multiline = false
@@ -188,6 +196,7 @@ struct ReppyField: View {
     var error: String? = nil
     var placeholder: String? = nil
     var characterLimit: Int? = nil
+    var oneTimeCode = false
     private var limitedText: Binding<String> {
         Binding(get: { text }, set: { value in
             // Keep existing long values editable without truncating them on open.
@@ -207,8 +216,14 @@ struct ReppyField: View {
             Text(title).font(.subheadline).foregroundStyle(ReppyTheme.secondary)
             if multiline {
                 TextField("", text: limitedText, prompt: placeholder.map { Text($0).foregroundStyle(ReppyTheme.placeholder) }, axis: .vertical).lineLimit(1...8).reppyField(invalid: error != nil).keyboardType(keyboard).accessibilityLabel(title).accessibilityHint(error ?? "")
+            } else if oneTimeCode {
+                TextField("", text: limitedText)
+                    .font(.title2.monospacedDigit().weight(.semibold))
+                    .tracking(ReppyMetrics.space4).multilineTextAlignment(.center)
+                    .keyboardType(.numberPad).textContentType(.oneTimeCode)
+                    .reppyField(invalid: error != nil).accessibilityLabel(title).accessibilityHint(error ?? "")
             } else { TextField("", text: limitedText, prompt: placeholder.map { Text($0).foregroundStyle(ReppyTheme.placeholder) }).reppyField(invalid: error != nil).keyboardType(keyboard).accessibilityLabel(title).accessibilityHint(error ?? "") }
-            if let characterLimit {
+            if let characterLimit, !auth || text.utf16.count >= characterLimit - 10 {
                 ReppyCaption(text: "\(text.utf16.count)/\(characterLimit)").frame(maxWidth: .infinity, alignment: .trailing)
             }
             if let error { ReppyText(text: error, tone: .error) }
@@ -216,18 +231,21 @@ struct ReppyField: View {
     }
 }
 private struct FieldModifier: ViewModifier {
+    @Environment(\.authControls) private var auth
     var invalid = false
     var compact = false
     @FocusState private var focused: Bool
     @Environment(\.isEnabled) private var enabled
     func body(content: Content) -> some View {
+        let border = auth ? ReppyTheme.muted : ReppyTheme.outline
+        let focus = auth ? ReppyTheme.limeStrong : ReppyTheme.lime
         content.reppyTypography(.body).focused($focused)
-            .padding(.horizontal, compact ? ReppyMetrics.space6 : ReppyMetrics.space8)
+            .padding(.horizontal, compact ? ReppyMetrics.space6 : auth ? ReppyMetrics.controlPadding : ReppyMetrics.space8)
             .padding(.vertical, ReppyMetrics.space4)
-            .frame(minHeight: ReppyMetrics.small)
+            .frame(minHeight: auth ? ReppyMetrics.fieldHeight : ReppyMetrics.small)
             .background(ReppyTheme.field, in: RoundedRectangle(cornerRadius: ReppyMetrics.radius))
-            .overlay(RoundedRectangle(cornerRadius: ReppyMetrics.radius).stroke(invalid ? ReppyTheme.error : focused ? ReppyTheme.lime : ReppyTheme.outline, lineWidth: focused ? ReppyMetrics.focusWidth : 1))
-            .opacity(enabled ? 1 : 0.4)
+            .overlay(RoundedRectangle(cornerRadius: ReppyMetrics.radius).stroke(invalid ? ReppyTheme.error : focused ? focus : border, lineWidth: focused || (auth && invalid) ? ReppyMetrics.focusWidth : 1))
+            .opacity(enabled || auth ? 1 : 0.4)
     }
 }
 private extension View { func reppyField(invalid: Bool = false, compact: Bool = false) -> some View { modifier(FieldModifier(invalid: invalid, compact: compact)) } }
@@ -499,16 +517,23 @@ struct ReppyAuthPage<Content: View>: View {
                     .frame(minHeight: geometry.size.height, alignment: .center)
             }.onAppear { ActivityLog.record("screen.signin") }.scrollDismissesKeyboard(.interactively)
         }.background(ReppyTheme.background.ignoresSafeArea())
+        .environment(\.authControls, true)
         .toolbar { ReppyKeyboardToolbar() }
     }
 }
 
 struct ReppyAuthIntro: View {
     var title = "Вход"
+    var eyebrow: String? = nil
+    var showBrand = true
     var body: some View {
         ReppyStack {
-            ReppyBrand()
-            ReppyTitle(text: title)
+            if showBrand { ReppyBrand() }
+            ReppyStack(compact: true) {
+                if let eyebrow { ReppyCaption(text: eyebrow) }
+                Text(title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+            }
         }
     }
 }

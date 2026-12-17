@@ -36,7 +36,7 @@ for (const mode of ['login', 'invite', 'register'] as const) {
       return route.fulfill({ status: 400, json: { message: 'Сервис недоступен' } });
     });
     await page.goto('/__phone__#/' + (mode === 'invite' ? 'invite/' + token : 'auth/sign-in'));
-    await page.getByRole('button', { name: 'Другие способы входа' }).click();
+    await page.getByRole('button', { name: 'Telegram и другие способы' }).click();
     await page.getByText('Войти по телефону', { exact: true }).click({ timeout: 5000 });
     if (mode === 'register') await page.getByText('Зарегистрироваться как тренер').click();
     await page.getByLabel('Номер телефона').fill('+7 701 123-45-67');

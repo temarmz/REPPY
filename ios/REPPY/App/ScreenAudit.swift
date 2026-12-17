@@ -205,6 +205,7 @@ final class EmailAudit: SessionVault {
     private var linked = false
     private var interruptEmail = ProcessInfo.processInfo.arguments.contains("--audit-email-dns")
     private var interruptPreview = ProcessInfo.processInfo.arguments.contains("--audit-preview-connection")
+    private var limitVerification = ProcessInfo.processInfo.arguments.contains("--audit-verify-limit")
     private var interruptVerification = ProcessInfo.processInfo.arguments.contains("--audit-verify-service")
 
     init() {
@@ -239,6 +240,7 @@ final class EmailAudit: SessionVault {
             if body?["create_user"] as? Bool == false { role = "trainer" }
             result = [:] as [String: String]
         case "auth/v1/verify", "auth/v1/token":
+            if limitVerification { limitVerification = false; throw EmailAuthError.rateLimited(seconds: 5) }
             if interruptVerification { interruptVerification = false; throw EmailAuthError.service }
             guard path == "auth/v1/token" || body?["token"] as? String == "123456" else { throw EmailAuthError.invalidCode }
             result = ["access_token": "audit", "refresh_token": "audit", "user": user] as [String: Any]

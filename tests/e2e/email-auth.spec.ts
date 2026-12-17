@@ -14,6 +14,7 @@ test.beforeEach(async ({ context }) => {
 
 const token = 'ab_0'.repeat(12);
 const email = 'alexander.long-address@example.com';
+const longAddress = 'alexander.long-address.with.multiple.words.plus.test@training.example.com';
 const confirmed = { id: 'account', email, email_confirmed_at: '2026-12-01T10:00:00Z' };
 const session = {
   access_token: 'header.payload.signature', refresh_token: 'refresh', expires_in: 3600,
@@ -24,6 +25,7 @@ type Intent = 'register' | 'login' | 'invite' | 'existing' | 'link' | 'offer' | 
 const legacyUser = { ...confirmed, email: 'old@users.reppy.invalid' };
 
 async function setup(page: Page, intent: Intent, existing?: Role, invalid?: 'unconfirmed' | 'different', user = legacyUser) {
+  const linkedAddress = intent === 'offer' ? longAddress : email;
   let role = existing;
   let name = 'Анна';
   let linked = false;
@@ -55,7 +57,7 @@ async function setup(page: Page, intent: Intent, existing?: Role, invalid?: 'unc
     }
     if (path === 'link-email') {
       expect(route.request().headers().authorization).toBe('Bearer ' + session.access_token);
-      expect(body.email).toBe(email);
+      expect(body.email).toBe(linkedAddress);
       if (!body.code) return route.fulfill({ json: { status: 'sent' } });
       expect(body.code).toBe('012345');
       linked = true;
@@ -64,7 +66,7 @@ async function setup(page: Page, intent: Intent, existing?: Role, invalid?: 'unc
     if (path === 'token') {
       expect(linked).toBe(true);
       return route.fulfill({ json: invalid === 'different'
-        ? { ...session, user: { ...confirmed, id: 'other' } } : session });
+        ? { ...session, user: { ...confirmed, id: 'other' } } : { ...session, user: { ...confirmed, email: linkedAddress } } });
     }
     if (path === 'register_email_trainer') {
       expect(intent).toBe('register');
@@ -102,21 +104,36 @@ for (const intent of ['login', 'register', 'invite', 'existing'] as const) {
     const calls = await setup(page, intent, intent === 'existing' ? 'student' : intent === 'login' ? 'trainer' : undefined);
     const field = page.getByLabel('Электронная почта');
     const name = page.getByLabel('Имя и фамилия');
-    if (intent === 'register') await page.getByText('Зарегистрироваться как тренер').click();
-    if (intent === 'existing') await page.getByRole('button', { name: 'Войти', exact: true }).click();
+    if (intent === 'register') await page.getByRole('button', { name: 'Регистрация тренера' }).click();
+    if (intent === 'existing') await page.getByRole('button', { name: 'Уже есть аккаунт? Войти', exact: true }).click();
     await expect(field).toBeVisible();
     if (intent === 'invite') await expect(name).toHaveValue('Александр');
     if (intent === 'register' || intent === 'invite') await name.fill('Александр Иванов');
     await expect(page.getByText('Продолжить через Telegram')).not.toBeVisible();
-    await page.screenshot({ path: info.outputPath('entry.png'), fullPage: true });
+    await page.screenshot({ path: info.outputPath('entry.png'), scale: 'css', animations: 'disabled' });
     await field.fill(email.toUpperCase());
     await page.keyboard.press('Enter');
-    const code = page.getByLabel('Код из письма');
+    const code = page.getByLabel('Введи 6 цифр');
+    await expect(page.getByRole('heading', { name: 'Код из письма' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Закрыть приглашение' })).toHaveCount(0);
+    await expect(code).toBeFocused();
     await expect(code).toHaveAttribute('autocomplete', 'one-time-code');
-    await expect(page.getByText(/^Отправить повторно через/)).toBeDisabled();
+    await expect(code).toHaveAttribute('inputmode', 'numeric');
+    await expect(page.getByText(email, { exact: true })).toBeVisible();
+    await expect(page.getByRole('timer')).toContainText(/^Запросить снова через [01]:[0-5][0-9]/);
+    await expect(page.getByRole('button', { name: 'Отправить ещё раз' })).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('code.png'), scale: 'css', animations: 'disabled' });
     await code.fill('111111');
     await expect(page.getByRole('alert')).toContainText('Код неверный');
-    await page.screenshot({ path: info.outputPath('retry.png'), fullPage: true });
+    await expect(code).toHaveValue('');
+    await expect(code).toBeFocused();
+    await expect(code).toHaveAttribute('aria-invalid', 'true');
+    const invalidRing = await code.evaluate(field => {
+      const style = getComputedStyle(field);
+      return style.outlineColor === style.borderColor && style.outlineStyle !== 'none';
+    });
+    expect(invalidRing).toBe(true);
+    await page.screenshot({ path: info.outputPath('retry.png'), scale: 'css', animations: 'disabled' });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await code.fill('012 345');
     if (invitation) {
@@ -129,6 +146,7 @@ for (const intent of ['login', 'register', 'invite', 'existing'] as const) {
         await expect(accept).toBeVisible();
         await expect(name).toHaveValue('Александр Иванов');
       } else await expect(name).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath('accept.png'), scale: 'css', animations: 'disabled' });
       await accept.click();
     }
     await expect(page).toHaveURL(new RegExp('#/' + role + '$'));
@@ -140,6 +158,32 @@ for (const intent of ['login', 'register', 'invite', 'existing'] as const) {
     expect(calls.filter(action => action === 'accept_student_invitation')).toHaveLength(invitation ? 1 : 0);
   });
 }
+
+test('correct email and return to existing code without sending another', async ({ page }, info) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 360, height: 640 });
+  const calls = await setup(page, 'login', 'trainer');
+  const address = page.getByLabel('Электронная почта');
+  await address.fill(email);
+  await page.keyboard.press('Enter');
+  const code = page.getByLabel('Введи 6 цифр');
+  await expect(code).toBeFocused();
+  await page.getByRole('button', { name: 'Изменить почту' }).click();
+  await expect(address).toHaveValue(email);
+  await expect(address).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Получить код' })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('change.png'), scale: 'css', animations: 'disabled' });
+  await address.fill('corrected@example.com');
+  await expect(page.getByRole('button', { name: 'Получить код', exact: true })).toBeEnabled();
+  await address.fill(email);
+  await page.clock.fastForward(61_000);
+  await expect(page.getByRole('button', { name: 'Ввести код' })).toBeEnabled();
+  await address.press('Enter');
+  await expect(code).toBeFocused();
+  await code.fill('012345');
+  await expect(page).toHaveURL(/#\/trainer$/);
+  expect(calls.filter(action => action === 'otp')).toHaveLength(1);
+});
 
 for (const role of ['student', 'trainer'] as const) {
   test('home email offer and account continuity ' + role, async ({ page }, info) => {
@@ -171,14 +215,14 @@ for (const role of ['student', 'trainer'] as const) {
     await link.click();
     const field = offer.getByLabel('Электронная почта');
     await expect(field).toBeFocused();
-    await field.fill(email.toUpperCase());
+    await field.fill(longAddress.toUpperCase());
     await page.screenshot({ path: info.outputPath('address.png'), scale: 'css', animations: 'disabled' });
     await page.route('**/link-email', route => route.fulfill({ status: 409, json: { error: 'email_unavailable' } }), { times: 1 });
     await page.keyboard.press('Enter');
     await expect(offer.getByRole('alert')).toContainText('Эта почта уже привязана к другому аккаунту');
-    await field.fill(email);
+    await field.fill(longAddress);
     await page.keyboard.press('Enter');
-    const code = offer.getByLabel('Код из письма');
+    const code = offer.getByLabel('Введи 6 цифр');
     await expect(code).toBeVisible();
     await page.route('**/link-email', route => route.fulfill({ status: 400, json: { error: 'invalid_code' } }), { times: 1 });
     await code.fill('111111');
@@ -186,12 +230,21 @@ for (const role of ['student', 'trainer'] as const) {
     await page.screenshot({ path: info.outputPath('invalid-code.png'), scale: 'css', animations: 'disabled' });
     await code.fill('012345');
     await expect(offer).toHaveCount(0);
+    const confirmation = page.getByRole('status').filter({ hasText: 'Почта привязана' });
+    await expect(confirmation).toContainText(longAddress);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath('success.png'), scale: 'css', animations: 'disabled' });
+    await page.getByRole('button', { name: 'Профиль', exact: true }).click();
+    await expect(page.getByLabel('Данные аккаунта')).toContainText(longAddress);
+    await page.getByRole('button', { name: 'Главная', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp('#/' + role + '$'));
+    await expect(confirmation).toHaveCount(0);
     await page.reload();
     const profile = page.getByRole('button', { name: 'Профиль', exact: true });
     await expect(profile).toBeVisible();
     await expect(offer).toHaveCount(0);
     await profile.click();
-    await expect(page.getByLabel('Данные аккаунта')).toContainText(email);
+    await expect(page.getByLabel('Данные аккаунта')).toContainText(longAddress);
     await page.screenshot({ path: info.outputPath('linked.png'), scale: 'css', animations: 'disabled' });
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem('sb-qa-auth-token')!).user.id)).toBe(confirmed.id);
     expect(calls).toContain('token');
@@ -225,13 +278,14 @@ for (const role of ['student', 'trainer'] as const) {
     expect((await title.boundingBox())!.y).toBeLessThan((await offer.boundingBox())!.y);
   });
 
-  test('defer email offer for this account only ' + role, async ({ page, context }) => {
+  test('defer email offer for this account only ' + role, async ({ page, context }, info) => {
     const calls = await setup(page, 'offer', role);
     await page.getByRole('button', { name: 'Позже' }).click();
     await page.reload();
     const profile = page.getByRole('button', { name: 'Профиль', exact: true });
     await expect(profile).toBeVisible();
     await expect(page.getByText('Добавь почту для входа')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('later.png'), scale: 'css', animations: 'disabled' });
     await profile.click();
     await page.getByRole('button', { name: 'Привязать почту' }).click();
     await expect(page.getByLabel('Электронная почта')).toBeVisible();
@@ -268,10 +322,12 @@ for (const role of ['student', 'trainer'] as const) {
     await expect(page.getByText(/users\.reppy\.invalid/)).toHaveCount(0);
     await page.getByLabel('Электронная почта').fill(email);
     await page.getByText('Получить код', { exact: true }).click();
-    await page.getByLabel('Код из письма').fill('012345');
+    await page.getByLabel('Введи 6 цифр').fill('012345');
     const linkedEmail = page.getByLabel('Данные аккаунта').getByText(email, { exact: true });
     await expect(linkedEmail).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Почта привязана' })).toBeVisible();
     await page.reload();
+    await expect(page.getByText('Почта привязана')).toHaveCount(0);
     await expect(linkedEmail).toBeVisible();
     expect(calls.filter(value => value === 'link-email')).toHaveLength(2);
     expect(calls).toContain('token');
@@ -294,7 +350,7 @@ for (const invalid of ['unconfirmed', 'different'] as const) {
     if (link) await page.getByText('Привязать почту', { exact: true }).click();
     await page.getByLabel('Электронная почта').fill(email);
     await page.getByText('Получить код', { exact: true }).click();
-    await page.getByLabel('Код из письма').fill('012345');
+    await page.getByLabel('Введи 6 цифр').fill('012345');
     await expect(page.getByRole('alert')).toBeVisible();
     expect(calls).toContain(link ? 'token' : 'verify');
     const currentId = () => page.evaluate(() => JSON.parse(localStorage.getItem('sb-qa-auth-token') || 'null')?.user?.id);
@@ -342,7 +398,7 @@ test('retry accepting invitation after service failure without a new code', asyn
   await name.fill('Александр Иванов');
   await page.getByLabel('Электронная почта').fill(email);
   await page.getByRole('button', { name: 'Получить код' }).click();
-  await page.getByLabel('Код из письма').fill('012345');
+  await page.getByLabel('Введи 6 цифр').fill('012345');
   const accept = page.getByRole('button', { name: 'Принять приглашение', exact: true });
   for (const message of ['Service unavailable', 'Invitation is not available: expired']) {
     await page.route('**/rpc/accept_student_invitation', route => route.fulfill({ status: 503, json: { message } }), { times: 1 });
@@ -382,7 +438,7 @@ for (const intent of ['login', 'link'] as const) {
     if (intent === 'link') await page.getByRole('button', { name: 'Привязать почту' }).click();
     await page.getByLabel('Электронная почта').fill(email);
     await page.getByRole('button', { name: 'Получить код' }).click();
-    const code = page.getByLabel('Код из письма');
+    const code = page.getByLabel('Введи 6 цифр');
     await expect(code).toBeVisible();
     const endpoint = intent === 'link' ? '**/functions/v1/link-email' : '**/auth/v1/verify';
     const failure = page.getByRole('alert');
@@ -400,7 +456,7 @@ for (const intent of ['login', 'link'] as const) {
       }, { times: 1 });
       await code.fill(digits);
       await expect(failure).toContainText(expected);
-      await expect(code).toHaveValue(digits);
+      await expect(code).toHaveValue(digits === '555555' ? '' : digits);
       await expect(code).toHaveAttribute('aria-invalid', String(digits === '555555'));
       if (status === 503) await page.screenshot({ path: info.outputPath('code-service-error.png'), fullPage: true, scale: 'css' });
     }
@@ -412,3 +468,144 @@ for (const intent of ['login', 'link'] as const) {
     expect(calls.filter(action => action === 'otp')).toHaveLength(intent === 'login' ? 1 : 0);
   });
 }
+
+test('resend and expiry of the active email code', async ({ page }, info) => {
+  await page.clock.install();
+  const calls = await setup(page, 'login', 'trainer');
+  const field = page.getByLabel('Электронная почта');
+  await field.fill(email);
+  await field.press('Enter');
+  const code = page.getByLabel('Введи 6 цифр');
+  await code.fill('123');
+  await page.clock.fastForward(61_000);
+  const resend = page.getByRole('button', { name: 'Отправить ещё раз' });
+  await expect(resend).toBeEnabled();
+  await page.screenshot({ path: info.outputPath('resend.png'), scale: 'css', animations: 'disabled' });
+  await resend.click();
+  await expect(page.getByRole('timer')).toBeVisible();
+  await expect(code).toHaveValue('');
+  await expect(code).toBeFocused();
+  await expect(resend).toHaveCount(0);
+  await page.getByRole('button', { name: 'Изменить почту' }).click();
+  await page.clock.fastForward(580_000);
+  await expect(page.getByRole('button', { name: 'Ввести код' })).toBeEnabled();
+  await page.clock.fastForward(21_000);
+  await expect(page.getByRole('button', { name: 'Получить код' })).toBeEnabled();
+  expect(calls.filter(action => action === 'otp')).toHaveLength(2);
+  expect(calls).not.toContain('verify');
+});
+
+test('close a student invitation before requesting a code', async ({ page }) => {
+  const calls = await setup(page, 'invite');
+  await page.getByLabel('Электронная почта').fill(email);
+  await page.getByRole('button', { name: 'Закрыть приглашение' }).click();
+  await expect(page).toHaveURL(/#\/auth\/sign-in$/);
+  await expect(page.getByRole('heading', { name: 'Вход', exact: true })).toBeVisible();
+  await expect(page.getByLabel('Электронная почта')).toHaveValue('');
+  await expect(page.getByLabel('Имя и фамилия')).toHaveCount(0);
+  expect(calls).not.toContain('otp');
+  expect(calls).not.toContain('verify');
+  expect(calls).not.toContain('register_email_trainer');
+  expect(calls).not.toContain('accept_student_invitation');
+});
+
+test('open a student invitation from the login screen', async ({ page }, info) => {
+  const calls = await setup(page, 'login');
+  await page.getByRole('button', { name: 'Ученик по приглашению' }).click();
+  const link = page.getByLabel('Вставь ссылку от тренера');
+  await expect(link).toBeFocused();
+  await link.fill('https://app.test/__email__#/invite/broken');
+  await link.press('Enter');
+  await expect(link).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByRole('alert')).toContainText('Вставь полную ссылку');
+  await page.screenshot({ path: info.outputPath('manual-invite.png'), scale: 'css', animations: 'disabled' });
+  await link.fill('https://app.test/__email__#/invite/' + token);
+  await link.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Александра Севастьянова' })).toBeVisible();
+  await expect(page.getByLabel('Имя и фамилия')).toHaveValue('Александр');
+  expect(calls).not.toContain('otp');
+  expect(calls).not.toContain('accept_student_invitation');
+});
+
+for (const theme of ['light', 'dark']) {
+  test('email and code layouts ' + theme, async ({ page }, info) => {
+    await page.addInitScript(theme => localStorage.setItem('reppy-ui:theme', theme), theme);
+    await setup(page, 'login');
+    const address = page.getByLabel('Электронная почта');
+    const capture = async (step: string) => {
+      for (const width of [360, 390, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.screenshot({ path: info.outputPath(`${step}-${theme}-${width}.png`), scale: 'css', animations: 'disabled' });
+      }
+    };
+    await expect(address).toBeVisible();
+    const contrast = await address.evaluate(field => {
+      const luminance = (color: string) => {
+        const [r, g, b] = color.match(/\d+/g)!.slice(0, 3).map(Number).map(value => value / 255)
+          .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const border = luminance(getComputedStyle(field).borderColor);
+      const card = luminance(getComputedStyle(field.closest('.auth-card')!).backgroundColor);
+      return (Math.max(border, card) + 0.05) / (Math.min(border, card) + 0.05);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(3);
+    await capture('entry');
+    await address.fill('invalid');
+    await address.press('Enter');
+    await expect(address).toHaveAttribute('aria-invalid', 'true');
+    await expect(address).toBeFocused();
+    await expect(page.getByRole('alert')).toContainText('Проверь адрес');
+    await address.fill(longAddress);
+    await page.route('**/auth/v1/otp', route => route.fulfill({ json: {} }));
+    await address.press('Enter');
+    const code = page.getByLabel('Введи 6 цифр');
+    await expect(code).toBeFocused();
+    await expect(page.getByText(longAddress, { exact: true })).toBeVisible();
+    await code.fill('0123');
+    await capture('code');
+    await page.route('**/auth/v1/verify', route => route.fulfill({ status: 403, json: { error_code: 'otp_invalid' } }));
+    await code.pressSequentially('45');
+    await expect(code).toHaveValue('');
+    await expect(code).toBeFocused();
+    await capture('retry');
+  });
+}
+
+test('respect server retry delay and verify the same link code without another email', async ({ page }) => {
+  await page.clock.install();
+  const calls = await setup(page, 'link', 'student');
+  await page.getByRole('button', { name: 'Привязать почту' }).click();
+  const address = page.getByLabel('Электронная почта');
+  await address.fill(email);
+  const rateLimit = () => page.route('**/link-email', route => route.fulfill({
+    status: 429, json: { error: 'rate_limited', retryAfterSeconds: 30 },
+  }), { times: 1 });
+  await rateLimit();
+  await address.press('Enter');
+  const timer = page.getByRole('timer');
+  await expect(timer).toContainText('Запросить снова через');
+  await address.press('Enter');
+  expect(calls).not.toContain('link-email');
+  await page.clock.fastForward(31_000);
+  await page.getByRole('button', { name: 'Получить код' }).click();
+  const code = page.getByLabel('Введи 6 цифр');
+  await expect(code).toBeFocused();
+  await rateLimit();
+  await code.fill('012345');
+  const retry = page.getByRole('button', { name: 'Проверить ещё раз' });
+  await expect(timer).toContainText('Слишком много попыток. Проверить через');
+  await page.clock.fastForward(15_000);
+  await expect(timer).toContainText(/0:1[0-5]/);
+  await expect(retry).toHaveCount(0);
+  await code.press('Enter');
+  expect(calls.filter(action => action === 'link-email')).toHaveLength(1);
+  await page.clock.fastForward(16_000);
+  await expect(retry).toBeEnabled();
+  await expect(code).toHaveValue('012345');
+  await expect(timer).toContainText('Запросить снова через');
+  await retry.click();
+  await expect(page.getByLabel('Данные аккаунта')).toContainText(email);
+  expect(calls.filter(action => action === 'link-email')).toHaveLength(2);
+});

@@ -67,8 +67,8 @@ struct ReppyInvitationReady: View {
         ReppyCard {
             Image(systemName: "person.badge.plus").font(.largeTitle).foregroundStyle(ReppyTheme.trendUp).accessibilityHidden(true)
             ReppyHeading(text: "\(name) почти в команде")
-            ReppyText(text: demo ? "Демо-приглашение: подключение ученика доступно после входа в рабочий аккаунт." : "Отправь ученику одноразовую ссылку. Она действует 48 часов.", tone: .secondary)
-            if let expiresAt, !demo { ReppyCaption(text: "Действует до \(expiresAt.formatted(.dateTime.day().month(.wide).hour().minute().locale(Locale(identifier: "ru_RU"))))") }
+            ReppyText(text: demo ? "Демо-приглашение: подключение ученика доступно после входа в рабочий аккаунт." : "Отправь ученику одноразовую ссылку.", tone: .secondary)
+            if let expiresAt, !demo { ReppyCaption(text: "Ссылка действует до \(expiresAt.formatted(.dateTime.day().month(.abbreviated).hour().minute().locale(Locale(identifier: "ru_RU"))))") }
             Text(link).reppyTypography(.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(ReppyMetrics.space16)
                 .frame(maxWidth: .infinity, alignment: .leading).background(ReppyTheme.field, in: RoundedRectangle(cornerRadius: ReppyMetrics.radius))
             if !demo { ReppyShare(title: "Поделиться", item: link, kind: .primary) }

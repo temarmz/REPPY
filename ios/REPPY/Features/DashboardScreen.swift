@@ -4,8 +4,17 @@ struct DashboardScreen: View {
     @EnvironmentObject private var store: AppStore
     @AppStorage("showAllScheduleDays") private var showAllDays = false
     @State private var emailOpen = false
+    @State private var linkedAccount: String?
     @ViewBuilder private var emailPrompt: some View {
-        if let account = store.emailPromptAccount {
+        if let linkedAccount, let user = store.api?.session?.user, linkedAccount == user.id,
+           linkedAccount == store.profile?.id, let email = user.confirmedEmail {
+            ReppyCard {
+                ReppyStack(compact: true) {
+                    ReppyHeading(text: "Почта привязана")
+                    ReppyText(text: email)
+                }
+            }
+        } else if let account = store.emailPromptAccount {
             EmailLinkPrompt(account: account) { emailOpen = true }
                 .id(account)
                 .disabled(store.busy)
@@ -89,7 +98,10 @@ struct DashboardScreen: View {
                 }
             }
         }.refreshable { await store.reload() }
-            .sheet(isPresented: $emailOpen) { EmailLinkScreen() }
+            .sheet(isPresented: $emailOpen) {
+                EmailLinkScreen { linkedAccount = store.api?.session?.user.id }
+            }
+            .onDisappear { linkedAccount = nil }
     }
 }
 
@@ -107,7 +119,7 @@ private struct EmailLinkPrompt: View {
             ReppyCard {
                 ReppyStack(compact: true) {
                     ReppyHeading(text: "Добавь почту для входа")
-                    ReppyCaption(text: "Чтобы входить в REPPY по коду из письма.")
+                    ReppyCaption(text: "Тренировки и история сохранятся.")
                 }
                 ReppyActionGroup {
                     ReppyButton(title: "Привязать почту", kind: .primary, compact: true, action: open)
