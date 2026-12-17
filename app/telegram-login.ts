@@ -53,6 +53,13 @@ function isFresh(pending: PendingRedirect) {
 const PAGES_REDIRECT_URI = 'https://temarmz.github.io/REPPY/';
 const TIMEWEB_ORIGIN = 'https://temarmz-reppy-fd37.twc1.net';
 
+export function invitationUrl(token: string) {
+  const { origin, pathname } = window.location;
+  const base = origin === TIMEWEB_ORIGIN || origin === 'https://temarmz.github.io'
+    ? `${TIMEWEB_ORIGIN}/` : `${origin}${pathname}`;
+  return `${base}#/invite/${encodeURIComponent(token)}`;
+}
+
 function telegramRedirectUri() {
   return window.location.origin === TIMEWEB_ORIGIN ? `${TIMEWEB_ORIGIN}/` : PAGES_REDIRECT_URI;
 }

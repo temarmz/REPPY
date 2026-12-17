@@ -9,7 +9,7 @@ import {
   findAssignmentWorkout,
   findSessionWorkout,
   repeatAssignment,
-  workoutFromSession,
+  workoutForRepeat,
   type Assignment,
   type DemoState,
   type Student,
@@ -38,13 +38,9 @@ function findStudent(data: DemoState, id: string) {
   return data.students.find((student) => student.id === id);
 }
 
-function workoutForRepeat(data: DemoState, assignment: Assignment) {
-  const completedSession = data.sessions.find((session) => session.assignmentId === assignment.id && session.completedAt);
-  return completedSession ? workoutFromSession(completedSession) : findAssignmentWorkout(data, assignment);
-}
-
-export default function TrainerRoutes({ path, data, draftIdentity, dispatch, createStudentInvitation, StudentProfileComponent }: {
+export default function TrainerRoutes({ path, data, homeOffer, draftIdentity, dispatch, createStudentInvitation, StudentProfileComponent }: {
   path: string;
+  homeOffer?: ReactNode;
   data: DemoState;
   draftIdentity: string;
   dispatch: (command: ReppyCommand) => void;
@@ -350,6 +346,7 @@ export default function TrainerRoutes({ path, data, draftIdentity, dispatch, cre
         }}
       /> : assignment && workout && assignment.status === 'assigned' ? (
         <ActiveWorkout
+          localOnly={data.activeWorkoutsOnly}
           workout={workout}
           customExercises={data.customExercises}
           onCreateCustomExercise={createCustomExercise}
@@ -394,7 +391,7 @@ export default function TrainerRoutes({ path, data, draftIdentity, dispatch, cre
         }}
       /> : <NotFound />;
     } else if (path === '/trainer') {
-      content = <TrainerHome data={data} />;
+      content = <TrainerHome data={data} homeOffer={homeOffer} />;
     } else {
       content = <NotFound />;
     }

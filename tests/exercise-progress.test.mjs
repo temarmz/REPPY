@@ -1,8 +1,31 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { collectExerciseProgress, compareProgress, bestProgressSet, filterProgressPeriod, progressMetric, progressSetLabel } from '../app/exercise-progress.ts';
+import { collectExerciseProgress, compareProgress, bestProgressSet, filterProgressPeriod, progressMetric, progressSetLabel, progressTimeline } from '../app/exercise-progress.ts';
 const exercise = (overrides = {}) => ({ id: 'instance', exerciseId: 'bench', name: 'Жим', loadMode: 'external', measureType: 'reps', plannedSets: Array.from({ length: 3 }, () => ({ targetWeight: 80, targetReps: 8 })), ...overrides });
 const session = (overrides = {}) => ({ id: 'session', studentId: 'a', completedAt: '2026-09-08T10:00:00Z', workoutSnapshot: { name: 'Тренировка', exercises: [exercise()] }, results: [{ exerciseId: 'instance', setNumber: 1, completed: true, actualReps: 8, actualWeight: 80 }, { exerciseId: 'instance', setNumber: 2, completed: false, actualReps: 8, actualWeight: 100 }], ...overrides });
+
+test('месячные точки берут последнее занятие, включая устойчивое разрешение равных дат, после 60 занятий или 180 дней', () => {
+  const latest = new Date(2026, 9, 18, 12).getTime();
+  const create = (id, age, weight = 80) => {
+    const workout = session({ id, completedAt: new Date(latest - age).toISOString() });
+    workout.results[0].actualWeight = weight;
+    return workout;
+  };
+  const timeline = input => progressTimeline(collectExerciseProgress(input, 'a')[0].entries);
+  const older = Array.from({ length: 59 }, (_, i) => create('s-' + i, i + 1));
+  const current = create('y', 0);
+  const last = create('z', 0, 45);
+  assert.equal(timeline([...older, current]).monthly, false);
+  const month = timeline([last, ...older, current]);
+  assert.equal(month.monthly, true);
+  assert.deepEqual(month.ordered.map(entry => entry.session.id), ['z']);
+  assert.equal(progressMetric(month.ordered[0], 'max'), 45);
+  const limit = 180 * 86400000;
+  assert.equal(timeline([current, create('old', limit)]).monthly, false);
+  const span = timeline([current, create('old', limit + 1), create('earlier', 1000, 100)]);
+  assert.equal(span.monthly, true);
+  assert.deepEqual(span.ordered.map(entry => entry.session.id), ['old', 'y']);
+});
 
 test('собирает упражнение из разных снимков, изолирует ученика и не мутирует данные', () => {
   const sessions = [session(), session({ id: 'second', workoutSnapshot: { name: 'Другая', exercises: [exercise({ id: 'other' })] }, results: [{ exerciseId: 'other', setNumber: 1, completed: true, actualWeight: 85, actualReps: 5 }] }), session({ studentId: 'b' }), session({ completedAt: undefined }), session({ completedAt: 'broken' })];

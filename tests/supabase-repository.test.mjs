@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createSupabaseRepository } from '../app/supabase-repository.ts';
-import { createWorkoutSession, updateSessionWorkout, workoutFromSession } from '../app/reppy-data.ts';
+import { createWorkoutSession, updateSessionWorkout, workoutForRepeat } from '../app/reppy-data.ts';
 import { collectExerciseProgress } from '../app/exercise-progress.ts';
 import { exerciseMetadata } from '../app/workout-display.ts';
 import { createPersistenceQueue } from '../app/persistence-queue.ts';
@@ -93,7 +93,7 @@ test('архив скрыт при выборе, но обе роли видят
     assert.equal(progress(state).entries[0].blocks[0].sets[0].result.actualWeight, 42.5);
   }
   const source = data.assignments[0];
-  const repeated = workoutFromSession(data.sessions[0]);
+  const repeated = workoutForRepeat(data, source);
   assert.deepEqual(repeated.exercises[0].plannedSets[0], { targetReps: 9, targetWeight: 42.5 });
   for (const item of [...data.systemExercises, ...data.customExercises]) {
     repeated.exercises.push({ ...item, id: crypto.randomUUID(), exerciseId: item.id, plannedSets: [] });
@@ -117,11 +117,61 @@ test('архив скрыт при выборе, но обе роли видят
   }
 });
 
+for (const outcome of ['confirmed', 'unchanged', 'another-request', 'stale', 'unavailable']) {
+  test(`повтор переноса после потери ответа сверяет исходную ревизию и дату: ${outcome}`, async () => {
+    const { tables, client, repository } = assignedWorkoutClient();
+    const row = tables.assignments[0];
+    Object.assign(row, { format: 'in-person', scheduled_time: '10:00:00', revision: 7 });
+    tables.trainer_student_relationships[0].timezone = 'Asia/Krasnoyarsk';
+    const state = await repository.load();
+    const assignment = state.assignments[0];
+    assert.equal(assignment.timezone, 'Asia/Krasnoyarsk');
+    assert.equal(assignment.revision, row.revision);
+    assignment.rescheduleRequest = { scheduledFor: '2027-01-03', scheduledTime: '15:40', requestedAt: '2026-10-07T10:00:00Z' };
+    const save = () => repository.execute({ type: 'assignment.update', assignment }, state);
+    let writes = 0;
+    client.rpc = async (name, payload) => {
+      writes++;
+      assert.equal(name, 'request_assignment_reschedule');
+      assert.deepEqual(payload, { p_assignment_id: row.id, p_scheduled_for: '2027-01-03', p_scheduled_time: '15:40', p_expected_revision: 7 });
+      if (writes === 1) return { error: { message: 'Failed to fetch' } };
+      return { data: { revision: 8 } };
+    };
+    await assert.rejects(save(), { code: 'REPPY_NETWORK' });
+    if (outcome !== 'unchanged') row.revision++;
+    if (outcome === 'confirmed' || outcome === 'another-request') Object.assign(row, {
+      reschedule_scheduled_for: '2027-01-03', reschedule_scheduled_time: outcome === 'confirmed' ? '15:40:00' : '15:30:00',
+      reschedule_requested_at: '2026-10-07T10:00:01Z',
+    });
+    client.from = table => ({ select: () => ({ eq: (key, id) => ({ maybeSingle: async () => {
+      assert.deepEqual([table, key, id], ['assignments', 'id', row.id]);
+      return { data: outcome === 'unavailable' ? null : row };
+    } }) }) });
+    if (outcome === 'confirmed' || outcome === 'unchanged') await save();
+    else await assert.rejects(save(), { code: 'REPPY_CONFLICT' });
+    assert.equal(writes, outcome === 'unchanged' ? 2 : 1);
+  });
+}
+
+test('перенос не использует более новую ревизию после обновления экрана', async () => {
+  const { tables, client, repository } = assignedWorkoutClient();
+  const row = tables.assignments[0];
+  Object.assign(row, { format: 'in-person', scheduled_time: '10:00:00' });
+  const state = await repository.load();
+  const assignment = state.assignments[0];
+  assignment.rescheduleRequest = { scheduledFor: '2027-01-03', scheduledTime: '15:40', requestedAt: '2026-10-07T10:00:00Z' };
+  row.revision++;
+  await repository.load();
+  client.rpc = () => assert.fail('устаревшее предложение не должно уходить на сервер');
+  await assert.rejects(repository.execute({ type: 'assignment.update', assignment }, state), { code: 'REPPY_CONFLICT' });
+});
+
 test('ученик запускает тренировку с личным упражнением тренера, сохраняя исходные UUID', async () => {
   const { repository, calls, definitionId, instanceId } = assignedWorkoutClient();
   const data = await repository.load();
   const assignment = data.assignments[0];
   const session = createWorkoutSession(assignment, assignment.workoutSnapshot, 'student');
+  assert.match(session.id, /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/);
   data.sessions.push(session);
   await repository.execute({ type: 'session.start', session }, data);
   assert.equal(calls.length, 1, 'start does not resave default results over another participant');
@@ -491,6 +541,45 @@ function concurrentProgressFixture() {
     return { data: structuredClone(row), error: null };
   };
   return { ...f, row };
+}
+
+for (const lostResponse of [false, true]) {
+  for (const change of ['identical', 'results', 'workout', 'completedAt', 'active-to-completed', 'completed-to-active']) {
+    test(`completed correction reconciles only the same history: ${change}, lost response: ${lostResponse}`, async () => {
+      const f = concurrentProgressFixture();
+      const completedAt = '2026-10-07T17:25:00Z';
+      if (change !== 'active-to-completed') f.row.completed_at = completedAt;
+      f.tables.set_results[0].completed = true;
+      const data = await f.repository.load();
+      const session = data.sessions[0];
+      session.results[0].actualReps = 15;
+      const save = () => f.repository.execute({ type: 'session.progress', sessionId: session.id }, data);
+      let writes = 0;
+      f.client.rpc = async (_, payload) => {
+        writes++;
+        assert.equal(payload.p_expected_revision, 1);
+        f.row.revision++;
+        f.row.workout_snapshot = structuredClone(payload.p_workout_snapshot);
+        f.tables.set_results[0].actual_reps = change === 'results' ? 13 : 15;
+        if (change === 'workout') f.row.workout_snapshot.name = 'С другого устройства';
+        f.row.completed_at = change === 'completedAt' ? '2026-10-07T18:00:00Z'
+          : change === 'completed-to-active' ? null : completedAt;
+        f.tables.set_results.reverse();
+        return { data: null, error: lostResponse ? { message: 'Failed to fetch' } : { code: 'PT409', message: 'Revision conflict' } };
+      };
+      if (lostResponse) await assert.rejects(save(), { code: 'REPPY_NETWORK' });
+      if (change === 'identical') {
+        await save();
+        const reopened = (await f.repository.load()).sessions[0];
+        assert.equal(reopened.completedAt, completedAt);
+        assert.equal(reopened.results[0].actualReps, 15);
+        assert.equal(reopened.results[0].completed, true);
+      } else {
+        await assert.rejects(save(), { code: 'REPPY_CONFLICT' });
+      }
+      assert.equal(writes, 1);
+    });
+  }
 }
 
 for (const localNote of [true, false]) {

@@ -415,7 +415,7 @@ select throws_ok(
     (select payload ->> 'token' from invitation_payloads where label = 'revoked')
   )$$,
   'P0002',
-  'Invitation is not available',
+  'Invitation is not available: revoked',
   'a revoked invitation cannot be accepted'
 );
 

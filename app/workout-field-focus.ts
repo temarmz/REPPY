@@ -31,6 +31,10 @@ export function revealWorkoutControl(field: HTMLElement, editing = false) {
   if (header) top = Math.max(top, header.getBoundingClientRect().bottom);
   const navigation = document.querySelector<HTMLElement>('.bottom-nav');
   if (navigation && navigation.getClientRects().length && target.getComputedStyle(navigation).visibility !== 'hidden') bottom = Math.min(bottom, navigation.getBoundingClientRect().top);
+  const finish = field.closest('main')?.querySelector('.exercise-navigation');
+  if (finish && finish.getClientRects().length && target.getComputedStyle(finish).position === 'fixed') {
+    bottom = Math.min(bottom, finish.getBoundingClientRect().top);
+  }
   const row = field.closest('.set-card');
   const rect = (row ?? field.closest('label') ?? field).getBoundingClientRect();
   const delta = fieldScrollDelta(rect, top + 16, bottom - 24);

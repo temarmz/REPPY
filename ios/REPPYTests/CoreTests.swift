@@ -6,6 +6,26 @@ import XCTest
 #endif
 
 final class CoreTests: XCTestCase {
+    func testPersonalExerciseShadowsOnlyMatchingActiveSystemChoice() throws {
+        var data = AppData()
+        let system = ExerciseDefinition(id: "system", name: "Пуловер", primary_muscle: "Спина", muscle_groups: ["Спина"],
+                                        equipment: "Гантель", measure_type: .reps, load_mode: .external)
+        var personal = system
+        personal.id = "personal"; personal.owner_id = "trainer"; personal.name = " пуловер "
+        data.definitions = [system, personal]
+        XCTAssertEqual(data.selectableDefinitions.map(\.id), [personal.id])
+        XCTAssertEqual(WorkoutExercise(definition: try XCTUnwrap(data.selectableDefinitions.first)).exerciseId, personal.id)
+        XCTAssertNil(ReppyValidation.definition(personal, definitions: data.selectableDefinitions))
+        XCTAssertEqual(data.definitions.map(\.id), [system.id, personal.id])
+
+        var chest = system
+        chest.id = "chest"; chest.primary_muscle = "Грудь"; chest.muscle_groups = ["Грудь"]
+        data.definitions = [personal, chest, system]
+        XCTAssertEqual(data.selectableDefinitions.map(\.id), [personal.id, chest.id])
+        data.definitions[0].archived_at = "2026-12-13T10:00:00Z"
+        XCTAssertEqual(data.selectableDefinitions.map(\.id), [chest.id, system.id])
+    }
+
     func testUnicodeLimitsMatchPostgresCharacters() throws {
         let data = try TestFixtures.load()
         var student = try XCTUnwrap(data.students.first)
@@ -159,6 +179,9 @@ final class CoreTests: XCTestCase {
         let timewebLink = InvitationToken.webLink(for: token)
         XCTAssertEqual(timewebLink, "https://temarmz-reppy-fd37.twc1.net/#/invite/" + token)
         XCTAssertEqual(InvitationToken.parse(timewebLink), token)
+        XCTAssertNil(InvitationToken.parse(timewebLink + "/extra"))
+        XCTAssertNil(InvitationToken.parse("reppy://other@invite?token=" + token))
+        XCTAssertNil(InvitationToken.parse("reppy://auth/telegram?token=" + token))
         XCTAssertEqual(InvitationToken.parse("reppy://invite?token=" + token), token)
         XCTAssertNil(InvitationToken.parse("https://temarmz-reppy-fd37.twc1.net/REPPY/#/invite/" + token))
         XCTAssertNil(InvitationToken.parse("https://temarmz-reppy-fd37.twc1.net.evil.test/#/invite/" + token))

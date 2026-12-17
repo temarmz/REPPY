@@ -67,6 +67,7 @@ async function mockAccount(context: BrowserContext, role: keyof typeof names) {
 
 async function start(page: Page, invite = false) {
   await page.goto(app + (invite ? '#/invite/' + invitation : '#/auth/sign-in'));
+  await page.getByRole('button', { name: 'Другие способы входа' }).click();
   await page.getByRole('button', { name: invite ? 'Принять через Telegram' : 'Продолжить через Telegram' }).click();
   await expect(page).toHaveURL(url => url.origin + url.pathname === oauth);
   const params = new URL(page.url()).searchParams;
@@ -132,6 +133,7 @@ async function botCode(page: Page, standalone = false) {
   const field = page.getByLabel('Код от @reppyappbot');
   const submit = button('Войти');
   await page.goto(app + '#/auth/sign-in');
+  await page.getByRole('button', { name: 'Другие способы входа' }).click();
   const apple = standalone || test.info().project.name === 'iphone-webkit';
   await expect(begin).toHaveClass(apple ? /primary-button/ : /wide-secondary/);
   await capture('methods');
@@ -217,6 +219,7 @@ test.describe('iPhone PWA', () => {
   test('an expired form requests a fresh link before opening Telegram', async ({ page, context }) => {
     await mockAccount(context, 'trainer');
     await page.goto(app + '#/auth/sign-in');
+    await page.getByRole('button', { name: 'Другие способы входа' }).click();
     await page.getByRole('button', { name: 'Войти по коду из Telegram' }).click();
     const open = page.getByRole('button', { name: 'Открыть @reppyappbot' });
     await expect(open).toBeEnabled();
@@ -233,6 +236,7 @@ test.describe('iPhone PWA', () => {
     const calls = await mockAccount(context, 'trainer');
     const params = await start(page);
     await page.goto(app + '#/auth/sign-in');
+    await page.getByRole('button', { name: 'Другие способы входа' }).click();
     const begin = page.getByRole('button', { name: 'Войти по коду из Telegram' });
     const ready = page.getByRole('button', { name: 'Открыть @reppyappbot' });
     await begin.click();

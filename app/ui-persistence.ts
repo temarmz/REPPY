@@ -3,6 +3,7 @@ import type { AppTheme } from './ui/app-shell';
 
 const TRAINER_ALL_DAYS_PREFERENCE = 'reppy-ui:trainer-all-days';
 const THEME_PREFERENCE = 'reppy-ui:theme';
+const EMAIL_OFFER_DISMISSED = 'reppy-ui:email-offer-dismissed';
 const LAST_ROUTE_PREFERENCE = 'reppy-ui:last-route';
 const WORKOUT_DRAFT_PREFERENCE = 'reppy-ui:workout-draft';
 const UI_DRAFT_PREFERENCE = 'reppy-ui:draft';
@@ -45,7 +46,7 @@ function isMuscle(value: unknown): value is MuscleGroup {
   return muscleGroups.some(group => group === value);
 }
 
-function isWorkoutExercise(value: unknown): value is WorkoutExercise {
+export function isWorkoutExercise(value: unknown): value is WorkoutExercise {
   if (!isRecord(value)) return false;
   const video = value.instructionVideo;
   return typeof value.id === 'string' && value.id.length > 0
@@ -76,7 +77,7 @@ export function isDraftTimeString(value: unknown): value is string {
   return typeof value === 'string' && (value === '' || /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value));
 }
 
-function isWorkoutDraft(value: unknown): value is WorkoutComposerDraft {
+export function isWorkoutDraft(value: unknown): value is WorkoutComposerDraft {
   if (!isRecord(value) || !Array.isArray(value.exercises) || !value.exercises.every(isWorkoutExercise)) return false;
   return (value.submissionId === undefined || (typeof value.submissionId === 'string' && /^[0-9a-f-]{36}$/i.test(value.submissionId)))
     && typeof value.name === 'string' && (value.format === 'in-person' || value.format === 'online')
@@ -109,6 +110,22 @@ type StoredUiDraft<T> = {
 
 function storageKey(prefix: string, identity: string) {
   return `${prefix}:${identity}`;
+}
+
+export function emailOfferDismissed(accountId: string) {
+  try {
+    return window.localStorage.getItem(storageKey(EMAIL_OFFER_DISMISSED, accountId)) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function dismissEmailOffer(accountId: string) {
+  try {
+    window.localStorage.setItem(storageKey(EMAIL_OFFER_DISMISSED, accountId), 'true');
+  } catch {
+    // The card can still be dismissed in this view if storage is unavailable.
+  }
 }
 
 export function loadAllDaysPreference() {
@@ -166,12 +183,25 @@ export function saveLastRoute(path: string, identity: string) {
   }
 }
 
+export function matchesWorkoutBaseline(key: string, saved: unknown, baseline: string) {
+  if (saved === baseline) return true;
+  // Only these forms default to today's date. A new day must not discard
+  // the trainer's selected date or relax checks for a changed assignment.
+  if (typeof saved !== 'string' || !/(?:^|:)\/trainer\/(?:clients\/[^/]+\/assign\/(?:new|copy\/[^/]+)|assignments\/[^/]+\/repeat)$/.test(key)) return false;
+  try {
+    const previous = JSON.parse(saved);
+    const current = JSON.parse(baseline);
+    return isDraftDateString(previous.scheduledFor) && isDraftDateString(current.scheduledFor)
+      && JSON.stringify({ ...previous, scheduledFor: current.scheduledFor }) === baseline;
+  } catch { return false; }
+}
+
 export function loadWorkoutComposerDraft(key: string, baseline: string): WorkoutComposerDraft | null {
   try {
     const raw = window.localStorage.getItem(storageKey(WORKOUT_DRAFT_PREFERENCE, key));
     if (!raw) return null;
     const stored: unknown = JSON.parse(raw);
-    if (!isRecord(stored) || stored.baseline !== baseline || typeof stored.savedAt !== 'number'
+    if (!isRecord(stored) || !matchesWorkoutBaseline(key, stored.baseline, baseline) || typeof stored.savedAt !== 'number'
       || !Number.isFinite(stored.savedAt) || Date.now() - stored.savedAt > UI_STATE_MAX_AGE || !isWorkoutDraft(stored.value)) {
       clearWorkoutComposerDraft(key);
       return null;

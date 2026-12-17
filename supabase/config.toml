@@ -195,7 +195,7 @@ password_requirements = ""
 
 [auth.rate_limit]
 # Number of emails that can be sent per hour. Requires auth.email.smtp to be enabled.
-email_sent = 2
+email_sent = 60
 # Number of SMS messages that can be sent per hour. Requires auth.sms to be enabled.
 sms_sent = 30
 # Number of anonymous sign-ins that can be made per hour per IP address. Requires enable_anonymous_sign_ins = true.
@@ -222,15 +222,23 @@ enable_signup = true
 # addresses. If disabled, only the new email is required to confirm.
 double_confirm_changes = true
 # If enabled, users need to confirm their email address before signing in.
-enable_confirmations = false
+enable_confirmations = true
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
 secure_password_change = false
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
-max_frequency = "1s"
+max_frequency = "60s"
 # Number of characters used in the email OTP.
 otp_length = 6
 # Number of seconds before the email OTP expires (defaults to 1 hour).
-otp_expiry = 3600
+otp_expiry = 600
+
+[auth.email.template.confirmation]
+subject = "Код регистрации REPPY"
+content_path = "./supabase/templates/email-otp.html"
+
+[auth.email.template.magic_link]
+subject = "Код входа в REPPY"
+content_path = "./supabase/templates/email-otp.html"
 
 # Use a production-ready SMTP server
 # [auth.email.smtp]
@@ -257,11 +265,11 @@ otp_expiry = 3600
 # Allow/disallow new user signups via SMS to your project.
 enable_signup = false
 # If enabled, users need to confirm their phone number before signing in.
-enable_confirmations = false
+enable_confirmations = true
 # Template for sending OTP to users
-template = "Your code is {{ .Code }}"
+template = "Код REPPY {{ .Code }}. Никому его не сообщайте."
 # Controls the minimum amount of time that must pass before sending another sms otp.
-max_frequency = "5s"
+max_frequency = "60s"
 
 # Use pre-defined map of phone number to OTP for testing.
 # [auth.sms.test_otp]
@@ -426,4 +434,12 @@ verify_jwt = false
 
 # Public sign-in. The handler requires both the verifier and the private bot code.
 [functions.telegram-login-code]
+verify_jwt = false
+
+# Auth signs the raw request with the Send SMS Hook secret.
+[functions.send-sms]
+verify_jwt = false
+
+# The handler verifies the bearer with Supabase Auth, including asymmetric JWTs.
+[functions.link-email]
 verify_jwt = false

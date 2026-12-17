@@ -31,6 +31,7 @@ struct DesignKitScreen: View {
             ReppyTelegramStatus()
             ReppyDiagnosticExport()
             ReppyAuthIntro()
+            EmailAuthForm(intent: .login, enteringCode: .constant(false)).disabled(true)
             ReppyNotesHeader(date: date, onToday: {}, onPrevious: {}, onNext: {}, onCalendar: {})
             ReppyInstructionMedia(video: nil, editable: true)
             ReppyInstructionEquipment(equipment: "Гантели")

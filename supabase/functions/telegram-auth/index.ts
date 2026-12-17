@@ -1,3 +1,4 @@
+import { telegramSession } from './session.ts'
 import { observeHandler } from '../_shared/observability.ts'
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 import { createRemoteJWKSet, jwtVerify } from 'npm:jose@6.1.0'
@@ -183,14 +184,7 @@ Deno.serve(observeHandler('telegram-auth', async (request) => {
     .maybeSingle()
   if (linkedError) return failure('account_lookup_failed', 'Unable to load REPPY account', 500)
 
-  const sessionFor = async (userId: string) => {
-    const { data: userData, error: userError } = await admin.auth.admin.getUserById(userId)
-    const email = userData.user?.email
-    if (userError || !email) throw userError ?? new Error('Auth user has no internal email')
-    const { data: linkData, error: linkError } = await admin.auth.admin.generateLink({ type: 'magiclink', email })
-    if (linkError) throw linkError
-    return { tokenHash: linkData.properties.hashed_token }
-  }
+  const sessionFor = (userId: string) => telegramSession(admin.auth.admin, userId)
 
   if (linkedAccount?.profile_id) {
     if (action === 'accept-student-invitation') {

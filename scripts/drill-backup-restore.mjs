@@ -55,9 +55,9 @@ try {
   // Platform keys precede app foreign keys; app-owned hooks follow app functions.
   const post = run(docker, ['exec', source, 'pg_dump', '-U', 'postgres', '-d', 'postgres', '--quote-all-identifiers', '--schema-only', '--section=post-data', '--schema=auth', '--schema=storage', '--schema=supabase_functions']);
   const { extractPlatformHooks } = await import('./backup-platform-hooks.mjs');
-  extractPlatformHooks(post); // Fail closed if the expected app-owned hooks changed.
+  extractPlatformHooks(post, { emailLink: true }); // Fail closed if the expected app-owned hooks changed.
   let platformPost = post;
-  platformPost = platformPost.replace(/CREATE (?:OR REPLACE )?TRIGGER "on_auth_user_created"[^;]+;/g, '');
+  platformPost = platformPost.replace(/CREATE (?:OR REPLACE )?TRIGGER "(?:on_auth_user_created|guard_first_email_link)"[^;]+;/g, '');
   platformPost = platformPost.replace(/CREATE POLICY "instruction_videos_storage_(?:read|create|update|delete)"[^;]+;/g, '');
   sql(target, platformPost);
   sql(target, await readFile(`${backup}/schema.sql`, 'utf8'));

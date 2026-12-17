@@ -162,7 +162,8 @@ try {
   const storage = await exportStorage(supabase);
   const managedSchemaPath = path.join(partialDirectory, '.managed-schema.sql');
   await run(cli, ['db', 'dump', ...databaseConnectionArgs, '--file', managedSchemaPath, '--schema', 'auth,storage']);
-  await writeFile(path.join(partialDirectory, 'platform-hooks.sql'), extractPlatformHooks(await readFile(managedSchemaPath, 'utf8')), { mode: 0o600 });
+  const emailLink = (await readFile(schemaPath, 'utf8')).includes('guard_first_email_link');
+  await writeFile(path.join(partialDirectory, 'platform-hooks.sql'), extractPlatformHooks(await readFile(managedSchemaPath, 'utf8'), { emailLink }), { mode: 0o600 });
   await rm(managedSchemaPath);
   const databaseFiles = [];
   for (const file of ['roles.sql', 'schema.sql', 'data.sql', 'application-data.sql', 'platform-hooks.sql']) {

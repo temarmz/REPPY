@@ -40,7 +40,7 @@ struct ExerciseEditorCard: View {
                 if !exercise.plannedSets.isEmpty { SetColumnLabels(loadMode: exercise.loadMode, unit: exercise.unit) }
                 ForEach($exercise.plannedSets) { $set in
                     let number = (exercise.plannedSets.firstIndex { $0.id == set.id } ?? 0) + 1
-                    PlanSetRow(number: number, loadMode: exercise.loadMode, unit: exercise.unit, set: $set, showsRemove: false) { exercise.plannedSets.removeAll { $0.id == set.id } }
+                    PlanSetRow(number: number, loadMode: exercise.loadMode, unit: exercise.unit, set: $set, exerciseName: exercise.name, showsRemove: false) { exercise.plannedSets.removeAll { $0.id == set.id } }
                         .revealAddedSet(number, pending: $addedSet)
                 }
             }

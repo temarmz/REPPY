@@ -32,7 +32,7 @@ test('invitation drafts stay with their trainer through account changes, reload 
   await name.fill('Demo student');
   await page.evaluate(() => window.inviteDraftQa.selectAccount('trainer-b'));
   await expect(name).toHaveValue('Private student of trainer B');
-  await page.getByRole('button', { name: 'Продолжить' }).click();
+  await page.getByRole('button', { name: 'Создать ссылку' }).click();
   await expect(page.getByText('Private student of trainer B почти в команде')).toBeVisible();
   expect(await page.evaluate(() => window.inviteDraftQa.created)).toEqual([{ account: 'trainer-b', name: 'Private student of trainer B' }]);
   await page.evaluate(() => window.inviteDraftQa.selectAccount('trainer-a'));
@@ -58,11 +58,11 @@ test('failed invitation preserves its draft across reload and can be retried', a
   const name = page.getByLabel('Имя ученика');
   await name.fill('Сохранённый ученик');
   await page.evaluate(() => { window.inviteDraftQa.fail = true; });
-  await page.getByRole('button', { name: 'Продолжить' }).click();
+  await page.getByRole('button', { name: 'Создать ссылку' }).click();
   await expect(page.getByRole('alert')).toHaveText('Сеть недоступна');
   await page.reload();
   await expect(name).toHaveValue('Сохранённый ученик');
-  await page.getByRole('button', { name: 'Продолжить' }).click();
+  await page.getByRole('button', { name: 'Создать ссылку' }).click();
   await expect(page.getByText('Сохранённый ученик почти в команде')).toBeVisible();
   await page.reload();
   await expect(name).toHaveValue('');

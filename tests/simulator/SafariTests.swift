@@ -125,8 +125,9 @@ final class SafariTests: XCTestCase {
   reveal(openPicker); openPicker.tap()
   let addButton = safari.buttons["Добавить Жим лёжа"]; XCTAssertTrue(addButton.waitForExistence(timeout: 5), safari.debugDescription); addButton.tap(); safari.buttons["Готово"].tap()
   let addSet = safari.buttons["Добавить подход — Жим лёжа"]
-  if !safari.textFields["КГ"].firstMatch.exists { reveal(addSet); addSet.tap() }
-  for label in ["КГ", "ПОВТОРЫ"] {
+  let weight = "Вес в кг, подход 1, упражнение 1 — Жим лёжа"
+  if !safari.textFields[weight].firstMatch.exists { reveal(addSet); addSet.tap() }
+  for label in [weight, "Повторы, подход 1, упражнение 1 — Жим лёжа"] {
    let field = safari.textFields[label].firstMatch; XCTAssertTrue(field.waitForExistence(timeout: 3), safari.debugDescription); reveal(field); field.tap(); field.typeText("10"); safari.buttons["Done"].firstMatch.tap()
   }
   reveal(addSet); addSet.tap()

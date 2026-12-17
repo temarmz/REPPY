@@ -6,7 +6,6 @@ import {
   cloneWorkout,
   formatCalendarDay,
   getExerciseSetPlans,
-  makeId,
   normalizeWorkoutExercise,
   withExerciseSetPlans,
   type SetResult,
@@ -30,7 +29,8 @@ import ExerciseInstructionModal from './ui/exercise-instruction-modal';
 import { ExerciseActionsModal, ExercisePicker, type ExercisePickerChoice } from './exercise-picker';
 import { goBack, useRoutePath } from './navigation';
 import { LoadingScreen } from './onboarding-screens';
-import { PersistencePhaseContext } from './ui/app-status';
+import { PersistencePhaseContext, useOnlineStatus } from './ui/app-status';
+import { DraftAccount, useAccountDraftKey } from './draft-account';
 import {
   clearUiDraft,
   loadUiDraft,
@@ -62,6 +62,7 @@ export default function ActiveWorkout({
   onWorkoutUpdate,
   onFinish,
   trainerCanWaiveCharge = false,
+  localOnly = false,
   editingHistory = false,
   correctionDirty = false,
   customExercises = [],
@@ -80,6 +81,7 @@ export default function ActiveWorkout({
   onWorkoutUpdate: (sessionId: string, workout: Workout) => void;
   onFinish: (sessionId: string, options: WorkoutFinishOptions) => void;
   trainerCanWaiveCharge?: boolean;
+  localOnly?: boolean;
   editingHistory?: boolean;
   correctionDirty?: boolean;
   balance?: number;
@@ -87,7 +89,9 @@ export default function ActiveWorkout({
   onCreateCustomExercise?: (definition: ExerciseDefinition) => void;
   onUpdateCustomExercise?: (definition: ExerciseDefinition) => void;
 }) {
-  const pickerPersistenceKey = `active:${useRoutePath()}`;
+  const account = useContext(DraftAccount);
+  const online = useOnlineStatus();
+  const pickerPersistenceKey = useAccountDraftKey(`active:${useRoutePath()}`);
   const [currentTime, setCurrentTime] = useState(() => Date.now());
   const [pickerAfterId, setPickerAfterId] = useState<string | null>(() => {
     const stored = loadWorkoutPicker(pickerPersistenceKey);
@@ -103,7 +107,10 @@ export default function ActiveWorkout({
   const [recentlyMovedId, setRecentlyMovedId] = useState<string | null>(null);
   const [finishOpen, setFinishOpen] = useState(false);
   const persistencePhase = useContext(PersistencePhaseContext);
-  const saveState = persistencePhase === 'error' ? 'error' : persistencePhase === 'idle' ? 'saved' : 'saving';
+  const saveState = persistencePhase === 'error' ? 'error' : !online ? 'offline'
+    : correctionDirty || localOnly ? 'draft' : persistencePhase === 'idle' ? 'saved' : 'saving';
+  const saveLabel = { error: localOnly ? 'Не отправлено' : 'Не сохранено', offline: 'Нет сети', draft: 'Черновик', saved: 'Сохранено', saving: 'Сохраняем…' }[saveState];
+  const finishDisabled = localOnly || (account !== 'demo' && !online) || persistencePhase === 'error' || persistencePhase === 'loading';
   const moveHighlightTimer = useRef<number | null>(null);
   const startRequested = useRef(false);
   const startedAt = session?.startedAt;
@@ -195,7 +202,7 @@ export default function ActiveWorkout({
     const afterIndex = workout.exercises.findIndex((exercise) => exercise.id === pickerAfterId);
     const loadMode = definition.loadMode ?? (definition.equipment === 'Свой вес' ? 'bodyweight' : 'external');
     const nextExercise = normalizeWorkoutExercise({
-      id: makeId('exercise'),
+      id: crypto.randomUUID(),
       exerciseId: definition.id,
       name: definition.name,
       primaryMuscle: definition.primaryMuscle,
@@ -253,11 +260,11 @@ export default function ActiveWorkout({
         onAdd={() => setPickerAfterId(workout.exercises.at(-1)?.id ?? 'start')}
       />
       <Section className="active-workout-overview">
-        <Inline className="active-workout-context">{[student?.name, formatCalendarDay(scheduledFor), format === 'online' ? 'Онлайн' : scheduledTime].filter(Boolean).join(' · ')}</Inline>
+        <Inline className="active-workout-context">{[student?.name, editingHistory && 'По плану', formatCalendarDay(scheduledFor), format === 'online' ? 'Онлайн' : scheduledTime].filter(Boolean).join(' · ')}</Inline>
         {editingHistory ? <TextField id="correction-workout-name" label="Название тренировки" value={workout.name} onChange={(event) => onWorkoutUpdate(session.id, { ...workout, name: event.target.value })} /> : <PageTitle>{workout.name}</PageTitle>}
         <Box className="active-workout-metadata">
           <Time dateTime={'PT' + elapsed.elapsedSeconds + 'S'} aria-label={'Прошло ' + elapsed.label}><Icon name="history" />{elapsed.label}</Time>
-          <Badge className={`save-state ${saveState}`} role="status">{saveState === 'error' ? 'Не сохранено' : saveState === 'saving' ? 'Сохраняем…' : correctionDirty ? 'Черновик' : 'Сохранено'}</Badge>
+          <Badge className={`save-state ${saveState}`} role="status">{saveLabel}</Badge>
         </Box>
       </Section>
       <ExerciseSectionHeader />
@@ -322,6 +329,7 @@ export default function ActiveWorkout({
       />}
       {finishOpen && <FinishWorkoutModal
         canWaiveCharge={trainerCanWaiveCharge}
+        disabled={finishDisabled}
         onClose={() => setFinishOpen(false)}
         onFinish={(options) => {
           setFinishOpen(false);
@@ -330,13 +338,13 @@ export default function ActiveWorkout({
       />}
 
       <Footer className="exercise-navigation single-action">
-        <Button className="finish-workout" type="button" disabled={editingHistory && !workout.name.trim()} onClick={() => editingHistory ? onFinish(session.id, { chargeSubscription: false }) : setFinishOpen(true)}><Icon name="check" /> {editingHistory ? 'Сохранить исправления' : 'Завершить тренировку'}</Button>
+        <Button className="finish-workout" type="button" disabled={finishDisabled || (editingHistory && !workout.name.trim())} onClick={() => editingHistory ? onFinish(session.id, { chargeSubscription: false }) : setFinishOpen(true)}><Icon name="check" /> {editingHistory ? 'Сохранить исправления' : 'Завершить тренировку'}</Button>
       </Footer>
     </Page>
   );
 }
 
-function FinishWorkoutModal({ canWaiveCharge, onClose, onFinish }: { canWaiveCharge: boolean; onClose: () => void; onFinish: (options: WorkoutFinishOptions) => void }) {
+function FinishWorkoutModal({ canWaiveCharge, disabled, onClose, onFinish }: { canWaiveCharge: boolean; disabled: boolean; onClose: () => void; onFinish: (options: WorkoutFinishOptions) => void }) {
   const [chargeSubscription, setCharge] = useState(true);
   const [mood, setMood] = useState<MoodRating | ''>('');
   const [comment, setComment] = useState('');
@@ -346,7 +354,8 @@ function FinishWorkoutModal({ canWaiveCharge, onClose, onFinish }: { canWaiveCha
       <Field label="Как прошла тренировка?"><Select aria-label="Как прошла тренировка?" value={mood} onChange={(event) => setMood(event.target.value as MoodRating | '')}><SelectOption value="">Без оценки</SelectOption>{MOODS.map((item) => <SelectOption key={item.value} value={item.value}>{item.label}</SelectOption>)}</Select></Field>
       <Field label="Комментарий" characterCount={{ length: comment.length, limit: 280 }}><Textarea aria-label="Комментарий о тренировке" maxLength={280} value={comment} onChange={(event) => setComment(event.target.value)} /></Field>
       <Box className="finish-subscription-actions">
-        <ActionButton icon="check" onClick={() => onFinish({ chargeSubscription, mood: mood || undefined, comment })}>Подтвердить завершение</ActionButton>
+        {disabled && <Inline role="status">Для завершения дождись синхронизации тренировки.</Inline>}
+        <ActionButton icon="check" disabled={disabled} onClick={() => onFinish({ chargeSubscription, mood: mood || undefined, comment })}>Подтвердить завершение</ActionButton>
         <ActionButton variant="secondary" onClick={onClose}>Продолжить тренировку</ActionButton>
       </Box>
     </ModalFrame>

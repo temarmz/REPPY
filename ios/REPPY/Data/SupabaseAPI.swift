@@ -54,15 +54,19 @@ struct AppConfiguration {
             }
         }
     }
-    func token() async throws -> String {
+    func token(forceRefresh: Bool = false) async throws -> String {
         guard let current = session else { throw APIError.signedOut }
-        if !current.needsRefresh() { return current.access_token }
+        if !forceRefresh, !current.needsRefresh() { return current.access_token }
         if let refreshTask { return try await refreshTask.value.access_token }
         let generation = sessionGeneration
         let refreshID = UUID(); self.refreshID = refreshID
         let task = Task<AuthSession, Error> {
             let data = try await self.request("auth/v1/token", method: "POST", query: ["grant_type": "refresh_token"], body: ["refresh_token": current.refresh_token], authenticated: false)
-            let next = try JSONDecoder().decode(AuthSession.self, from: data).normalized()
+            var next = try JSONDecoder().decode(AuthSession.self, from: data).normalized()
+            guard next.user.id == current.user.id else { throw APIError.invalidResponse }
+            next.pendingInvitation = current.pendingInvitation
+            next.pendingStudentName = current.pendingStudentName
+            next.pendingTrainerName = current.pendingTrainerName
             try Task.checkCancellation()
             guard self.sessionGeneration == generation else { throw CancellationError() }
             try self.persist(next); return next
@@ -75,6 +79,9 @@ struct AppConfiguration {
                  rawBody: Data? = nil, contentType: String = "application/json", authenticated: Bool = true,
                  prefer: String? = nil) async throws -> Data {
         let accessToken = authenticated ? try await token() : nil
+#if DEBUG
+        if let audit = vault as? EmailAudit { return try audit.reply(path, body: body) }
+#endif
         let bytes = try body.map { try JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]) } ?? rawBody
         var request = try BackendHTTP.request(configuration: configuration.backend, path: path, method: method, query: query,
             body: bytes, bearer: accessToken, contentType: contentType, prefer: prefer)
@@ -92,6 +99,26 @@ struct AppConfiguration {
             let http = response as? HTTPURLResponse
             status = http?.statusCode
             requestID = http?.value(forHTTPHeaderField: "x-reppy-operation-id") ?? http?.value(forHTTPHeaderField: "sb-request-id")
+            if let status, (500...599).contains(status),
+               path.hasPrefix("auth/v1/") || path == "functions/v1/link-email" || path == "rest/v1/profiles"
+                || path == "rest/v1/rpc/register_email_trainer" || path.hasSuffix("_invitation")
+                || path == "rest/v1/rpc/get_student_invitation_preview" {
+                throw EmailAuthError.service
+            }
+            if let status, status >= 400, body?["email"] != nil,
+               ["auth/v1/otp", "auth/v1/verify", "functions/v1/link-email"].contains(path) {
+                switch status {
+                case 429:
+                    struct Limit: Decodable { let retryAfterSeconds: Int }
+                    let seconds = (try? JSONDecoder().decode(Limit.self, from: data))?.retryAfterSeconds ?? 60
+                    throw EmailAuthError.rateLimited(seconds: max(1, seconds))
+                case 409 where path == "functions/v1/link-email": throw EmailAuthError.unavailable
+                case 401 where authenticated, 403 where authenticated: throw APIError.signedOut
+                case 400...499 where (path == "auth/v1/verify" || body?["code"] != nil) && EmailAuthError.isInvalidCode(data):
+                    throw EmailAuthError.invalidCode
+                default: break
+                }
+            }
             let validated = try BackendHTTP.validate(data, response: response, requiresSession: authenticated || path == "auth/v1/token")
             ActivityLog.operation(operation, id: id, started: started, outcome: "success", status: status, requestId: requestID)
             return validated
@@ -149,3 +176,44 @@ func jsonObject<T: Encodable>(_ value: T) throws -> [String: Any] {
     return object
 }
 func nullable<T>(_ value: T?) -> Any { value.map { $0 as Any } ?? NSNull() }
+
+extension SupabaseAPI {
+    func sendSMS(phone: String, linking: Bool, create: Bool) async throws {
+        guard PhoneOTP.number(phone) == phone else { throw APIError.invalidResponse }
+        if linking {
+            guard session != nil, session?.user.confirmedPhone == nil else { throw APIError.invalidResponse }
+            _ = try await request("auth/v1/user", method: "PUT", body: ["phone": phone])
+        } else {
+            _ = try await request("auth/v1/otp", method: "POST",
+                body: ["phone": phone, "create_user": create, "channel": "sms"], authenticated: false)
+        }
+    }
+
+    func verifySMS(phone: String, code: String, linking: Bool, invitation: String?) async throws {
+        guard PhoneOTP.number(phone) == phone, PhoneOTP.validCode(code) else { throw APIError.invalidResponse }
+        let account = session?.user.id
+        let data = try await request("auth/v1/verify", method: "POST",
+            body: ["phone": phone, "token": code, "type": linking ? "phone_change" : "sms"], authenticated: false)
+        var next = try JSONDecoder().decode(AuthSession.self, from: data)
+        guard next.user.confirmedPhone == phone,
+              !linking || (account == next.user.id && session?.user.id == account) else { throw APIError.invalidResponse }
+        next.pendingInvitation = linking ? nil : invitation
+        try accept(next)
+    }
+
+    func rememberInvitation(_ token: String?) throws {
+        guard var next = session, next.pendingInvitation != token else { return }
+        next.pendingInvitation = token
+        next.pendingStudentName = nil
+        try accept(next)
+    }
+
+    func refreshUser() async throws -> AuthSession.User {
+        let data = try await request("auth/v1/user")
+        let user = try JSONDecoder().decode(AuthSession.User.self, from: data)
+        guard var next = session, next.user.id == user.id else { throw APIError.signedOut }
+        next.user = user
+        try accept(next)
+        return user
+    }
+}

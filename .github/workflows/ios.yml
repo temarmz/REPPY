@@ -19,9 +19,13 @@ jobs:
   native-checks:
     name: iOS (${{ matrix.suite }})
     runs-on: macos-15
-    timeout-minutes: 30
+    # The workout suite also relaunches the app to test offline recovery.
+    timeout-minutes: ${{ matrix.suite == 'workout' && 40 || 30 }}
     strategy:
       fail-fast: false
+      # Limit simultaneous hosted macOS reservations. Unacquired jobs can
+      # time out before checkout when the arm64 pool is saturated.
+      max-parallel: 2
       matrix:
         suite: [core-and-smoke, notes, workout, ledger, student-and-editor]
     steps:
@@ -62,7 +66,13 @@ jobs:
           phones = [(runtime, device) for runtime, entries in devices.items() for device in entries if 'iOS-' in runtime and int(runtime.split('iOS-')[1].split('-')[0]) >= 18 and device['name'].startswith('iPhone')]
           if not phones:
               raise SystemExit('No iOS 18+ iPhone simulator installed')
+          if '${{ matrix.suite }}' == 'workout':
+              legacy = [item for item in phones if 'iOS-18-' in item[0]]
+              if not legacy:
+                  print('::warning::iOS 18 runtime unavailable. This run cannot verify iOS 18 workout navigation.')
+              phones = legacy or phones
           selected = max(phones, key=lambda item: (tuple(int(part) for part in item[0].split('iOS-')[1].split('-')), item[1]['name']))
+          print('Running on', selected[1]['name'], selected[0])
           with open(os.environ['GITHUB_ENV'], 'a') as output:
               output.write('REPPY_SIMULATOR=' + selected[1]['udid'] + '\n')
           PY
@@ -79,6 +89,8 @@ jobs:
             testNativeInstructionToolbarWithLargestText
           )
           workout=(
+            testAssignedWorkoutBackResumeAndFinish
+            testOfflineWorkoutSurvivesProcessRestart
             testActiveWorkoutKeyboardAndFinishOnSmallScreen
             testActiveWorkoutWithLargestText
             testWorkoutScreenParity
@@ -101,7 +113,12 @@ jobs:
               tests=("${workout[@]}")
               set -- -only-testing:REPPYUITests/ScreenAuditTests/testFinishWithNoSetsOrZeroRepetitions
               ;;
-            ledger) tests=("${ledger[@]}") ;;
+            ledger)
+              tests=("${ledger[@]}")
+              set -- -only-testing:REPPYUITests/ScreenAuditTests/testEmailTrainerAndInvitation \
+                     -only-testing:REPPYUITests/ScreenAuditTests/testLinkEmailToLegacyProfile \
+                     -only-testing:REPPYUITests/ScreenAuditTests/testEmailLargeTextAccess
+              ;;
             student-and-editor) tests=("${student_and_editor[@]}") ;;
             core-and-smoke)
               set -- -skip-testing:REPPYUITests/ScreenAuditTests

@@ -55,7 +55,7 @@ struct AssignmentScreen: View {
                     if assignment.canStart(as: store.profile?.role ?? .student, sessions: store.data.sessions) && store.data.balance(assignment.relationship_id) <= 0 { ReppyStatus(message: "Тренировку можно завершить в долг. Одно занятие спишется как обычно.") }
                     if assignment.reschedule_requested_at != nil {
                         ReppyCard {
-                            ReppyHeading(text: "Запрошен перенос")
+                            ReppyHeading(text: store.isTrainer ? "Запрошен перенос" : "Новое время предложено")
                             ReppyText(text: "\(ReppyDate.display(assignment.reschedule_scheduled_for ?? "")) · \(String((assignment.reschedule_scheduled_time ?? "").prefix(5)))")
                             if store.isTrainer {
                                 ReppyButton(title: "Подтвердить перенос", kind: .primary, disabled: store.busy) { Task { await store.run { try await store.decideReschedule(assignment, accept: true) } } }
@@ -78,7 +78,7 @@ struct AssignmentScreen: View {
                             ? "Назначенный день уже прошёл. Свяжись с тренером, чтобы выбрать новое время."
                             : "Очную тренировку можно начать в назначенный день.")
                     }
-                    if !store.isTrainer && session == nil && assignment.format == .inPerson && assignment.scheduled_for >= ReppyDate.day() && assignment.reschedule_requested_at == nil {
+                    if store.canRequestReschedule(assignment) {
                         ReppyButton(title: "Предложить другое время", icon: "calendar", disabled: store.busy) {
                             reschedule = assignment
                         }
@@ -86,7 +86,7 @@ struct AssignmentScreen: View {
                     if store.isTrainer && session == nil { ReppyLink(title: "Редактировать", icon: "pencil") { AssignmentEditorScreen(original: assignment) } }
                 }
                 if store.isTrainer { ReppyLink(title: "Повторить на другую дату", icon: "doc.on.doc") { AssignmentEditorScreen(repeatAssignment: assignment) } }
-                ReppyHeading(text: "Упражнения")
+                ReppyHeading(text: session == nil ? "Упражнения" : "Упражнения по плану")
                 if assignment.workout_snapshot.exercises.isEmpty { ReppyEmpty(title: "План пока пуст", message: "Тренер ещё не добавил упражнения.") }
                 let progressKeys = Set(store.progressGroups(relationshipIDs: [assignment.relationship_id]).map(\.id))
                 ForEach(Array(assignment.workout_snapshot.exercises.enumerated()), id: \.element.id) { index, exercise in
@@ -113,14 +113,16 @@ struct AssignmentScreen: View {
 private struct RescheduleForm: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    private let assignmentID: String
+    private let assignment: Assignment
+    @State private var stale = false
+    @State private var failed = false
     private let initialDate: Date
     private let initialTime: Date
     @State private var date: Date
     @State private var time: Date
 
     init(assignment: Assignment) {
-        assignmentID = assignment.id
+        self.assignment = assignment
         let day = ReppyDate.fromDay(assignment.scheduled_for)
         let parts = (assignment.scheduled_time ?? "18:00").split(separator: ":").compactMap { Int($0) }
         let clock = Calendar.current.date(bySettingHour: parts.first ?? 18, minute: parts.dropFirst().first ?? 0, second: 0, of: day) ?? day
@@ -136,23 +138,40 @@ private struct RescheduleForm: View {
             || calendar.dateComponents([.hour, .minute], from: time) != calendar.dateComponents([.hour, .minute], from: initialTime)
     }
 
+    private var outdated: Bool { stale || !store.canRequestReschedule(assignment) }
+    private var clock: String { ReppyDate.format(time, pattern: "HH:mm") }
+    private var past: Bool {
+        ReppyDate.day(date) + " " + clock < ReppyDate.format(Date(), pattern: "yyyy-MM-dd HH:mm", zone: store.rescheduleZone(assignment))
+    }
+
     var body: some View {
         ReppyPage(back: true, title: "Перенос") {
-            ReppyText(text: "Предложи удобные дату и время. Тренер подтвердит перенос.", tone: .secondary)
-            ReppyCard {
-                ReppyDateField(title: "Новая дата", date: $date)
-                ReppyDateField(title: "Новое время", date: $time, time: true)
+            if outdated {
+                ReppyStatus(message: "Расписание изменилось. Открой актуальную тренировку.", error: true, actionTitle: "Вернуться к тренировке") {
+                    Task { await store.reload(); dismiss() }
+                }.disabled(store.busy)
+            } else {
+                ReppyText(text: "Предложи удобные дату и время. Тренер может подтвердить или отклонить запрос.", tone: .secondary)
+                ReppyCard {
+                    ReppyDateField(title: "Новая дата", date: $date)
+                    ReppyDateField(title: "Новое время", date: $time, time: true)
+                    if store.rescheduleZone(assignment).identifier != TimeZone.current.identifier {
+                        ReppyCaption(text: "Часовой пояс занятия · " + store.rescheduleZone(assignment).identifier)
+                    }
+                    if changed && past { ReppyCaption(text: "Выбери дату и время, которые ещё не прошли.") }
+                }.disabled(store.busy)
             }
-        }.reppyFormActions(saveTitle: "Отправить", saveLabel: "Отправить тренеру", cancelIcon: true,
-            disabled: !changed || ReppyDate.day(date) < ReppyDate.day(), busy: store.busy,
-            hasChanges: changed, allowsKeepDraft: false, save: {
-                guard changed, let assignment = store.data.assignments.first(where: { $0.id == assignmentID }),
-                      assignment.reschedule_requested_at == nil else { return }
-                let formatter = DateFormatter()
-                formatter.locale = Locale(identifier: "en_US_POSIX")
-                formatter.dateFormat = "HH:mm"
+        }.reppyFormActions(saveTitle: failed ? "Повторить" : "Отправить", saveLabel: failed ? "Повторить" : "Отправить тренеру",
+            cancelIcon: true, showsSave: !outdated, disabled: !changed || past, busy: store.busy,
+            hasChanges: changed && !outdated, allowsKeepDraft: false, save: {
                 Task {
-                    if await store.run({ try await store.requestReschedule(assignment, date: date, time: formatter.string(from: time)) }) { dismiss() }
+                    if await store.run({ try await store.requestReschedule(assignment, date: date, time: clock) }) {
+                        dismiss()
+                    } else if store.conflict {
+                        stale = true
+                        store.conflict = false
+                        store.error = nil
+                    } else { failed = true }
                 }
             }, discard: { dismiss() })
     }

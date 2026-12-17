@@ -9,6 +9,9 @@ import Foundation
     init(api: SupabaseAPI, onChange: @escaping () -> Void) { self.api = api; self.onChange = onChange }
     func start() {
         stop()
+#if DEBUG
+        if api.configuration.url == EmailAudit.configuration.url { return }
+#endif
         task = Task { [weak self] in
             guard let self else { return }
             var delay: UInt64 = 1

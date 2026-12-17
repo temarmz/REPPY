@@ -46,7 +46,7 @@ function Harness() {
     return () => { authenticated = () => {}; };
   }, []);
   if (signedIn) return <Page><PageTitle>Вход подтверждён</PageTitle></Page>;
-  return <AccountScreen onResumeTelegram={resume} onHome={() => {}}
+  return <AccountScreen register={false} onRegisteredEmail={() => {}} onResumeTelegram={resume} onHome={() => {}}
     onTelegramSignIn={async () => {
       fixture.calls.fresh++;
       return { idToken: 'fresh-token', nonce: 'fresh-nonce', displayName: 'Новый вход', username: null };

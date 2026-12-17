@@ -17,13 +17,13 @@ struct SessionResultScreen: View {
             if let session = store.data.sessions.first(where: { $0.id == sessionID }) {
                 if showsSuccessArt && session.completed_at != nil { ReppyWorkoutSuccessArt() }
                 let assignment = store.data.assignments.first { $0.id == session.assignment_id }
-                // Keep the header tied to the scheduled workout day. A session may be
-                // completed later when an overdue workout is opened from history.
-                let displayDate = assignment?.scheduled_for ?? session.completed_at ?? session.started_at
                 let state = session.completed_at == nil ? "Незавершённая тренировка" : "Завершённая тренировка"
                 ReppyCaption(text: (store.isTrainer ? "\(assignment.flatMap { store.data.student(for: $0)?.name } ?? "Ученик") · " : "") + state)
                 ReppyTitle(text: session.workout_snapshot.name)
-                ReppyCaption(text: assignment.map { "По плану · " + $0.scheduleLabel } ?? ReppyDate.display(displayDate))
+                ReppyStack(compact: true) {
+                    if let assignment { ReppyCaption(text: assignment.plannedStartLabel) }
+                    ReppyCaption(text: session.actualStartLabel)
+                }
                 let results = store.data.sessionResults(sessionID)
                 ReppySessionSummary(session: session, results: results)
                 if session.auto_completed == true { ReppyCaption(text: "Тренировка завершена автоматически.") }
@@ -59,7 +59,7 @@ struct SessionResultScreen: View {
             .sheet(isPresented: $feedbackEditing) {
                 NavigationStack {
                     ReppyPage(back: true, title: "Отзыв") {
-                        ReppyPicker(title: "Самочувствие", selection: $mood) {
+                        ReppyPicker(title: "Самочувствие", selection: $mood, selectedTitle: mood?.title ?? "Без оценки") {
                             Text("Без оценки").tag(nil as Mood?)
                             ForEach(Mood.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
                         }

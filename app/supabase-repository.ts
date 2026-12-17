@@ -25,6 +25,7 @@ type AuthProfile = { id: string; role: Role };
 
 type RelationshipRow = {
   id: string;
+  timezone: string;
   trainer_id: string;
   student_id: string;
   status: Student['status'];
@@ -46,6 +47,7 @@ type StudentRow = {
 
 type AssignmentRow = {
   id: string;
+  timezone: string | null;
   relationship_id: string;
   assigned_at: string;
   scheduled_for: string;
@@ -309,9 +311,9 @@ export function createSupabaseRepository(
       ? allRows(client.rpc('get_trainer_subscription_entries'))
       : allRows(client.from('subscription_entries').select('id, relationship_id, kind, lesson_delta, occurred_at, created_at, updated_at, amount_rub, payment_method, comment, session_id, workout_name, revision'));
     const [relationshipsResult, studentsResult, assignmentsResult, resultsResult, subscriptionsResult, definitionsResult, profilesResult] = await Promise.all([
-      allRows(client.from('trainer_student_relationships').select('id, trainer_id, student_id, status, color, updated_at')),
+      allRows(client.from('trainer_student_relationships').select('id, trainer_id, student_id, status, color, timezone, updated_at')),
       allRows(client.from('students').select('id, account_id, name, phone, height_cm, weight_kg, gender, contraindications, updated_at')),
-      allRows(client.from('assignments').select('id, relationship_id, assigned_at, scheduled_for, scheduled_time, format, status, workout_snapshot, repeated_from_assignment_id, reschedule_scheduled_for, reschedule_scheduled_time, reschedule_requested_at, revision')),
+      allRows(client.from('assignments').select('id, relationship_id, assigned_at, scheduled_for, scheduled_time, timezone, format, status, workout_snapshot, repeated_from_assignment_id, reschedule_scheduled_for, reschedule_scheduled_time, reschedule_requested_at, revision')),
       readResults(),
       subscriptionsQuery,
       allRows(client.from('exercise_definitions').select('id, slug, owner_id, name, primary_muscle, muscle_groups, equipment, measure_type, load_mode, archived_at')),
@@ -429,6 +431,8 @@ export function createSupabaseRepository(
         : undefined;
       return [{
         id: assignment.id,
+        revision: assignment.revision,
+        timezone: assignment.timezone || relationship.timezone || 'UTC',
         relationshipId: relationship.id,
         trainerName: trainerNames.get(relationship.trainer_id),
         studentId: relationship.student_id,
@@ -452,6 +456,7 @@ export function createSupabaseRepository(
       for (const exercise of workout.exercises) remoteExerciseInstanceId.set(exercise.id, exercise.id);
       return [{
         id: session.id,
+        revision: session.revision,
         assignmentId: session.assignment_id,
         studentId: relationship.student_id,
         workoutSnapshot: workout,
@@ -523,6 +528,7 @@ export function createSupabaseRepository(
         progressBases.set(session.id, { local: clone(payload), remote: clone(payload) });
       }
       uncertainProgress.clear();
+      uncertainReschedules.clear();
       uncertainUpdates.clear();
       uncertainProfileUpdates.clear();
       acceptedProfileSteps.clear();
@@ -549,9 +555,8 @@ export function createSupabaseRepository(
       .catch(() => recordPersistence('notification.delivery', 'error', performance.now()));
   }
 
-  const uncertainProgress = new Map<string, { revision: number; snapshot: Workout; results: Array<{
-    exerciseInstanceId: string; setNumber: number; actualReps: number; actualWeight: number; completed: boolean;
-  }> }>();
+  const uncertainProgress = new Map<string, ProgressPayload & { revision: number }>();
+  const uncertainReschedules = new Set<string>();
 
   const uncertainUpdates = new Map<string, { revision: number; values: Record<string, unknown> }>();
   const uncertainProfileUpdates = new Map<string, { updatedAt: string | undefined; values: Record<string, unknown> }>();
@@ -644,6 +649,13 @@ export function createSupabaseRepository(
   type ProgressPayload = ReturnType<typeof progressPayload>;
   const progressBases = new Map<string, { local: ProgressPayload; remote: ProgressPayload }>();
 
+  function sameProgress(a: ProgressPayload, b: ProgressPayload) {
+    const sorted = (rows: ProgressPayload['results']) => [...rows].sort((x, y) =>
+      x.exerciseInstanceId.localeCompare(y.exerciseInstanceId) || x.setNumber - y.setNumber);
+    return canonicalJson(a.snapshot) === canonicalJson(b.snapshot)
+      && canonicalJson(sorted(a.results)) === canonicalJson(sorted(b.results));
+  }
+
   function readProgress(sessionId: string, started?: SessionRow) {
     return stableRead(async () => {
       let row = started;
@@ -670,28 +682,33 @@ export function createSupabaseRepository(
   async function saveProgress(session: WorkoutSession) {
     const sessionId = getRemoteId(remoteSessionId, session.id);
     const baseline = progressBases.get(session.id);
+    const local = progressPayload(session);
+    const acknowledge = (revision: number, { snapshot, results }: ProgressPayload) => {
+      sessionRevision.set(session.id, revision);
+      progressBases.set(session.id, { local: clone(local), remote: clone({ snapshot, results }) });
+      uncertainProgress.delete(session.id);
+    };
+    // Both a lost response and a direct conflict can mean this exact edit
+    // was committed. Never acknowledge or merge across a completion boundary.
+    const reconcile = (remote: Awaited<ReturnType<typeof readProgress>>, expected: number, sent: ProgressPayload) => {
+      if ((remote.completedAt ?? null) !== (session.completedAt ?? null)) throw revisionConflict('Тренировка');
+      if (remote.revision > expected && sameProgress(remote.payload, sent)) {
+        acknowledge(remote.revision, sent);
+        return true;
+      }
+      if (session.completedAt && remote.revision !== expected) throw revisionConflict('Тренировка');
+      return false;
+    };
     let observed: { revision: number; payload: ProgressPayload } | undefined;
     const uncertain = uncertainProgress.get(session.id);
     if (uncertain) {
       const remote = await readProgress(sessionId);
-      const saved = remote.payload.results;
-      const sorted = (rows: typeof saved) => [...rows].sort((a, b) => a.exerciseInstanceId.localeCompare(b.exerciseInstanceId) || a.setNumber - b.setNumber);
-      if (remote.revision > uncertain.revision
-        && canonicalJson(remote.payload.snapshot) === canonicalJson(uncertain.snapshot)
-        && canonicalJson(sorted(saved)) === canonicalJson(sorted(uncertain.results))) {
-        // Server committed, but its response was lost. Acknowledge the original
-        // queued write instead of sending it again or reporting a false conflict.
-        sessionRevision.set(session.id, remote.revision);
-        progressBases.set(session.id, { local: clone(progressPayload(session)), remote: { snapshot: clone(uncertain.snapshot), results: clone(uncertain.results) } });
-        uncertainProgress.delete(session.id);
-        return;
-      }
+      if (reconcile(remote, uncertain.revision, uncertain)) return;
       if (remote.revision !== uncertain.revision) {
-        if (!baseline || remote.completedAt) throw revisionConflict('Тренировка');
+        if (!baseline) throw revisionConflict('Тренировка');
         observed = remote;
       }
     }
-    const local = progressPayload(session);
     let payload = baseline ? mergeProgress(baseline.local, local, observed?.payload ?? baseline.remote) : local;
     let revision = observed?.revision ?? sessionRevision.get(session.id) ?? 1;
     for (let retry = 0; ; retry++) {
@@ -700,18 +717,62 @@ export function createSupabaseRepository(
         const progress = await client.rpc('save_session_progress', { p_session_id: sessionId,
           p_expected_revision: revision, p_workout_snapshot: payload.snapshot, p_results: payload.results });
         throwIfError(progress);
-        sessionRevision.set(session.id, (progress.data as SessionRow).revision);
-        progressBases.set(session.id, { local: clone(local), remote: clone(payload) });
-        uncertainProgress.delete(session.id);
+        acknowledge((progress.data as SessionRow).revision, payload);
         return;
       } catch (reason) {
         if (isTransientPersistenceError(reason)) uncertainProgress.set(session.id, attempt);
-        if (!(reason instanceof ReppyConflictError) || !baseline || retry >= 2) throw reason;
+        if (!(reason instanceof ReppyConflictError)) throw reason;
         const remote = await readProgress(sessionId);
-        if (remote.completedAt) throw reason;
+        if (reconcile(remote, revision, payload)) return;
+        if (!baseline || remote.completedAt || retry >= 2) throw reason;
         payload = mergeProgress(baseline.local, local, remote.payload);
         revision = remote.revision;
       }
+    }
+  }
+
+  async function requestReschedule(assignment: Assignment) {
+    const request = assignment.rescheduleRequest;
+    const revision = assignment.revision;
+    if (!request) throw new Error('Ученик может только запросить перенос.');
+    const unavailable = () => new ReppyConflictError('Занятие изменилось или больше недоступно для переноса.');
+    if (!revision || assignmentRevision.get(assignment.id) !== revision) throw unavailable();
+    const id = getRemoteId(remoteAssignmentId, assignment.id);
+    if (uncertainReschedules.has(id)) {
+      // The response may have been lost after the notification was created.
+      // Read before retrying and never substitute a newer revision.
+      const read = await client.from('assignments')
+        .select('revision, status, format, reschedule_scheduled_for, reschedule_scheduled_time, reschedule_requested_at')
+        .eq('id', id).maybeSingle();
+      throwIfError(read);
+      const row = read.data;
+      if (!row || row.status !== 'assigned' || row.format !== 'in-person') throw unavailable();
+      if (row.revision === revision + 1 && row.reschedule_requested_at
+        && row.reschedule_scheduled_for === request.scheduledFor
+        && row.reschedule_scheduled_time === request.scheduledTime + ':00') {
+        assignmentRevision.set(assignment.id, row.revision);
+        uncertainReschedules.delete(id);
+        return;
+      }
+      if (row.revision !== revision || row.reschedule_requested_at) throw unavailable();
+    }
+    try {
+      const response = await client.rpc('request_assignment_reschedule', {
+        p_assignment_id: id,
+        p_scheduled_for: request.scheduledFor,
+        p_scheduled_time: request.scheduledTime,
+        p_expected_revision: revision,
+      });
+      if (response.error?.code === '22023') {
+        throw new ReppyConflictError('Выбранное время недоступно. Обнови расписание и выбери другое время.');
+      }
+      if (response.error?.code === '42501' || response.error?.code === 'PT409') throw unavailable();
+      throwIfError(response);
+      assignmentRevision.set(assignment.id, (response.data as AssignmentRow).revision);
+      uncertainReschedules.delete(id);
+    } catch (reason) {
+      if (isTransientPersistenceError(reason)) uncertainReschedules.add(id);
+      throw reason;
     }
   }
 
@@ -831,20 +892,13 @@ export function createSupabaseRepository(
     } else if (command.type === 'assignment.update') {
       const assignment = command.assignment;
       if (profile.role === 'student') {
-        if (!assignment.rescheduleRequest) throw new Error('Ученик может только запросить перенос.');
-        const requested = await client.rpc('request_assignment_reschedule', {
-          p_assignment_id: getRemoteId(remoteAssignmentId, assignment.id),
-          p_scheduled_for: assignment.rescheduleRequest.scheduledFor,
-          p_scheduled_time: timeForDatabase(assignment.rescheduleRequest.scheduledTime),
-        });
-        throwIfError(requested);
-        assignmentRevision.set(assignment.id, (requested.data as AssignmentRow).revision);
+        await requestReschedule(assignment);
       } else {
         await ensureExerciseDefinitions([assignment.workoutSnapshot]);
         await updateRevisionedRow('assignments', assignment.id, getRemoteId(remoteAssignmentId, assignment.id), {
           scheduled_for: assignment.scheduledFor,
           scheduled_time: assignment.format === 'in-person' ? timeForDatabase(assignment.scheduledTime) : null,
-          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+          timezone: assignment.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
           format: assignment.format,
           workout_snapshot: serializeWorkout(assignment.workoutSnapshot),
           repeated_from_assignment_id: assignment.repeatedFromAssignmentId
@@ -1005,6 +1059,7 @@ export function createSupabaseRepository(
       const result = await client.rpc('create_student_invitation', { p_relationship_id: relationshipId });
       throwIfError(result);
       const link = result.data as { token: string; expiresAt: string };
+      if (!link?.token || !Number.isFinite(Date.parse(link.expiresAt))) throw new Error('Не удалось получить ссылку. Повтори попытку.');
       return { student: { id: studentId, name, status: 'invited' as const, color: 'orange' as const }, ...link };
     }
     const result = await client.rpc('create_student_with_invitation', {
@@ -1019,6 +1074,9 @@ export function createSupabaseRepository(
       token: string;
       expiresAt: string;
     };
+    if (!created?.studentId || !created.relationshipId || !created.token || !Number.isFinite(Date.parse(created.expiresAt))) {
+      throw new Error('Не удалось получить ссылку. Обнови список учеников и проверь, добавлен ли ученик.');
+    }
     const student: Student = {
       id: created.studentId,
       name: name.trim(),

@@ -105,6 +105,11 @@ export function applyReppyCommand(state: DemoState, command: ReppyCommand): Demo
         ...state,
         sessions: state.sessions.map((session) => {
           if (session.id !== command.sessionId) return session;
+          // A correction already contains the complete edited pair. Rebuilding
+          // it here would change updatedAt after the draft was persisted.
+          if (session.completedAt && command.workoutSnapshot && command.results) {
+            return { ...session, workoutSnapshot: command.workoutSnapshot, results: command.results };
+          }
           const updated = command.workoutSnapshot
             ? updateSessionWorkout(session, command.workoutSnapshot)
             : session;

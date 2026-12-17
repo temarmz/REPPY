@@ -2,6 +2,7 @@ import { UI_ASSETS } from './assets';
 import { Aside, Inline, Strong, Small, Page, Image, PageTitle, Paragraph } from './elements';
 import { Component, createContext, useEffect, useState, type ReactNode } from 'react';
 import type { PersistencePhase } from '../use-reppy-data';
+import { isTransientPersistenceError } from '../persistence-queue';
 import Icon, { type IconName } from './icon';
 import { ActionButton, Button } from './controls';
 import { ModalLayer } from './modal-frame';
@@ -66,6 +67,8 @@ export function AppStatusBanner({
   conflict = false,
   onReload,
   hideSaving = false,
+  draftUnavailable = false,
+  localOnly = false,
 }: {
   phase: PersistencePhase;
   online: boolean;
@@ -76,16 +79,24 @@ export function AppStatusBanner({
   conflict?: boolean;
   onReload?: () => void;
   hideSaving?: boolean;
+  draftUnavailable?: boolean;
+  localOnly?: boolean;
 }) {
-  const status = resolveStatus(phase, online, persistenceError, remote, conflict);
+  const waitingForServer = localOnly && (phase === 'idle' || (phase === 'error' && !conflict && isTransientPersistenceError(persistenceError)));
+  const status: StatusCopy | null = waitingForServer ? {
+    kind: 'offline', icon: 'minus', title: online ? 'Нет связи с сервером' : 'Нет сети',
+    detail: draftUnavailable ? undefined : 'Тренировка на устройстве. Для завершения дождись синхронизации.',
+  } : resolveStatus(phase, online, persistenceError, remote, conflict);
   if (!status || (hideSaving && status.kind === 'saving')) return null;
   const error = status.kind === 'error' || status.kind === 'conflict';
 
   return (
     <Aside className={`app-status-banner ${status.kind} ${preview ? 'preview' : ''}`.trim()} role={error ? 'alert' : 'status'} aria-live={error ? 'assertive' : 'polite'}>
       <Icon name={status.icon} />
-      <Inline><Strong>{status.title}</Strong>{status.detail && <Small>{status.detail}</Small>}</Inline>
-      {status.kind === 'error' && <Button type="button" onClick={onRetry}>Повторить</Button>}
+      <Inline><Strong>{status.title}</Strong>{status.detail && <Small>{status.detail}</Small>}
+        {draftUnavailable && <Small>Локальная копия недоступна. Не закрывай вкладку до синхронизации.</Small>}
+      </Inline>
+      {(status.kind === 'error' || waitingForServer) && <Button type="button" onClick={onRetry}>Повторить</Button>}
       {status.kind === 'conflict' && onReload && <Button type="button" onClick={onReload}>Загрузить актуальные</Button>}
     </Aside>
   );

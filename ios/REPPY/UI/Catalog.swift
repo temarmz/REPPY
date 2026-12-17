@@ -24,6 +24,7 @@ enum NativeComponentCatalog {
         ("StudentDetails", ReppyStudentDetails.self), ("ProfileSegments", ReppyProfileSegments.self), ("ExerciseProgressSummary", ExerciseProgressSummary.self),
         ("HeaderBrand", ReppyHeaderBrand.self), ("ToolbarIcon", ReppyToolbarIcon.self),
         ("Typography", ReppyTypography.self),
+        ("KeyboardToolbar", ReppyKeyboardToolbar.self), ("EmailAuthForm", EmailAuthForm.self),
         ("AuthPage", ReppyAuthPage<EmptyView>.self), ("AuthIntro", ReppyAuthIntro.self),
         ("NoteDayCard", NoteDayCard.self), ("NotesGrid", ReppyNotesGrid<EmptyView>.self),
         ("Page", ReppyPage<EmptyView>.self), ("Card", ReppyCard<EmptyView>.self),

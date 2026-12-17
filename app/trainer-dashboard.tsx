@@ -2,7 +2,7 @@ import { ListRow, Badge } from './ui/patterns';
 import { SectionHeading } from './ui/patterns';
 import { Time, Inline, Strong, Small, Page, Section, Box, Heading, Header, Paragraph, Card, Bold, Italic } from './ui/elements';
 import { Input, Button, Switch } from './ui/controls';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   newestSessionFirst, dateKey,
   findAssignmentWorkout,
@@ -51,7 +51,7 @@ function TrainerPlanRow({ data, assignment }: { data: DemoState; assignment: Ass
   );
 }
 
-export function TrainerHome({ data }: { data: DemoState }) {
+export function TrainerHome({ data, homeOffer }: { data: DemoState; homeOffer?: ReactNode }) {
   const [showAllDays, setShowAllDays] = useState(loadAllDaysPreference);
   const [assignDate, setAssignDate] = useState<string | null>(null);
   const todayKey = dateKey();
@@ -62,6 +62,8 @@ export function TrainerHome({ data }: { data: DemoState }) {
     .filter((item) => item.scheduledFor >= todayKey && item.scheduledFor <= horizonKey)
     .sort((a, b) => assignmentSortValue(a).localeCompare(assignmentSortValue(b)));
   const todayAssignments = upcoming.filter((item) => item.scheduledFor === todayKey);
+  const activeToday = todayAssignments.some(assignment =>
+    data.sessions.some(session => !session.completedAt && session.assignmentId === assignment.id));
   const futureAssignments = upcoming.filter((item) => item.scheduledFor !== todayKey);
   const pendingRequests = data.assignments.filter((item) => item.rescheduleRequest);
   const futureDays = Array.from({ length: 14 }, (_, index) => {
@@ -78,6 +80,7 @@ export function TrainerHome({ data }: { data: DemoState }) {
 
   return (
     <Page className="content-page trainer-home-page">
+      {!activeToday && homeOffer}
       {pendingRequests.length > 0 && <Section className="reschedule-inbox">
         <SectionHeading title="Запросы на перенос" />
         <Box className="connected-list">{pendingRequests.map((assignment) => {
@@ -94,9 +97,10 @@ export function TrainerHome({ data }: { data: DemoState }) {
         </Header>
         {todayAssignments.length ? (
           <Box className="today-session-list">{todayAssignments.map((assignment) => <TrainerPlanRow key={assignment.id} data={data} assignment={assignment} />)}</Box>
-        ) : <Button className="today-empty" type="button" onClick={() => startAssignment(todayKey)}><Icon name="plus" /><Strong>Тренировок нет</Strong><Small>Назначить ученика</Small></Button>}
+        ) : <Button className="today-empty" type="button" onClick={() => startAssignment(todayKey)}><Icon name="plus" />{data.students.length ? <><Strong>Тренировок нет</Strong><Small>Назначить ученика</Small></> : <Strong>Пригласить ученика</Strong>}</Button>}
       </Section>
 
+      {activeToday && homeOffer}
       <Section className="future-schedule">
         <Box className="future-schedule-heading">
           <Box><Heading>Дальше</Heading><Paragraph>Ближайшие две недели</Paragraph></Box>

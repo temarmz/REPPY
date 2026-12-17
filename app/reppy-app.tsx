@@ -22,7 +22,7 @@ import EmptyState from './ui/empty-state';
 import ConfirmationModal from './ui/confirmation-modal';
 import AppShell, { type AppTheme } from './ui/app-shell';
 import RetainedRouteViews from './retained-route-views';
-import { DraftAccount, ClearDraftAfterSave } from './draft-account';
+import { DraftAccount, ClearDraftAfterSave, useAccountDraftKey } from './draft-account';
 import StudentRoutes from './student-routes';
 import TrainerRoutes from './trainer-routes';
 import { AppErrorBoundary, AppErrorScreen, AppStatusBanner, DataLoadError, PersistencePhaseContext, useOnlineStatus } from './ui/app-status';
@@ -39,9 +39,13 @@ import {
   clearInstructionVideos,
 } from './instruction-video-repository';
 import { useReppyAuth, type TelegramConnection } from './reppy-auth';
-import { AccountScreen, MissingProfileScreen, SupabaseInvitationScreen } from './auth-screens';
-import { getSupabaseClient } from './supabase-client';
+import { ProfileEmail } from './email-access';
+import { confirmedEmail } from './email-session';
+import { PhoneAccess, AccountScreen, MissingProfileScreen, SupabaseInvitationScreen } from './auth-screens';
+import { phoneAuthEnabled, getSupabaseClient } from './supabase-client';
 import { createSupabaseRepository } from './supabase-repository';
+import { withWorkoutRecovery } from './workout-recovery';
+import RestoreDrafts from './restore-drafts';
 import { createLocalTrainerNotes, createSupabaseTrainerNotes } from './trainer-notes';
 import { createTrainerNotesController } from './trainer-notes-controller';
 import TrainerNotesScreen from './trainer-notes-screen';
@@ -130,11 +134,19 @@ function preloadAsset(path: string) {
 
 export default function ReppyApp() {
   const auth = useReppyAuth();
+  const [verified, setVerified] = useState<{ userId: string; name: string; invitation?: string }>();
+  const email = confirmedEmail(auth.session?.user);
+  const completion = email && verified?.userId === auth.session?.user.id ? verified : undefined;
   const profileId = auth.profile?.id;
+  const user = auth.session?.user;
+  const linkAccountId = auth.enabled && profileId && user?.id === profileId &&
+    (!user.email || user.email.toLowerCase().endsWith('@users.reppy.invalid')) ? profileId : undefined;
   const profileRole = auth.profile?.role;
   const remoteRepository = useMemo(() => {
     const client = getSupabaseClient();
-    return client && profileId && profileRole ? createSupabaseRepository(client, { id: profileId, role: profileRole }) : null;
+    if (!client || !profileId || !profileRole) return null;
+    const account = { id: profileId, role: profileRole };
+    return withWorkoutRecovery(createSupabaseRepository(client, account), account, notesStorage);
   }, [profileId, profileRole]);
   const { data, hydrated, persistencePhase, persistenceError, persistenceConflict, clearAfterSave, retryPersistence, reloadCurrentData, reset: resetData, createStudentInvitation, dispatch, setData } = useReppyData(remoteRepository);
   const notesIdentity = profileId ?? (data.role === 'student' ? `demo:student:${data.activeStudentId}` : 'demo');
@@ -185,10 +197,10 @@ export default function ReppyApp() {
   }, [auth.enabled, auth.profile, auth.status, hydrated, setData]);
 
   useLayoutEffect(() => {
-    const appliedTheme: AppTheme = !data.loggedIn ? 'dark' : theme === 'system' ? (systemLight ? 'light' : 'dark') : theme;
+    const appliedTheme: AppTheme = theme === 'system' ? (systemLight ? 'light' : 'dark') : theme;
     document.documentElement.dataset.theme = appliedTheme;
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', appliedTheme === 'light' ? '#f1f2eb' : '#070908');
-  }, [data.loggedIn, theme, systemLight]);
+  }, [theme, systemLight]);
 
   useEffect(() => {
     let cancelled = false;
@@ -219,16 +231,16 @@ export default function ReppyApp() {
   }, []);
 
   useEffect(() => {
-    if (!hydrated || (path !== '/' && path !== '/auth/sign-in')) return;
+    if (!hydrated || (path !== '/' && path !== '/auth/sign-in' && path !== '/auth/register-trainer')) return;
     const activeRole = auth.enabled
       ? auth.status === 'authenticated' ? auth.profile?.role : undefined
       : data.loggedIn ? data.role : undefined;
     if (!activeRole) return;
 
     const identity = auth.enabled ? auth.profile?.id : 'demo';
-    const restoredPath = identity ? loadLastRoute(activeRole, identity) : `/${activeRole}`;
+    const restoredPath = identity && !data.activeWorkoutsOnly ? loadLastRoute(activeRole, identity) : `/${activeRole}`;
     replaceInitialRoute(restoredPath);
-  }, [auth.enabled, auth.profile, auth.status, data.loggedIn, data.role, hydrated, path]);
+  }, [auth.enabled, auth.profile, auth.status, data.activeWorkoutsOnly, data.loggedIn, data.role, hydrated, path]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -293,16 +305,24 @@ export default function ReppyApp() {
     return <LoadingScreen progress message="Готовим тренировочный кабинет…" />;
   }
 
+  if (auth.enabled && auth.session && auth.status === 'error') {
+    return <DataLoadError onRetry={() => void auth.refreshProfile()} />;
+  }
+
   const inviteMatch = path.match(/^\/invite\/([^/]+)(?:\/([^/]+))?$/);
   if (inviteMatch) {
     if (auth.enabled) {
       return (
         <SupabaseInvitationScreen
-          key={decodeURIComponent(inviteMatch[1])}
-          token={decodeURIComponent(inviteMatch[1])}
-          signedIn={Boolean(auth.session)}
+          key={inviteMatch[1] + ':' + (auth.session?.user.id ?? '')}
+          token={inviteMatch[1]}
+          userId={auth.session?.user.id}
+          email={email}
+          studentName={completion?.invitation === inviteMatch[1] ? completion.name || undefined : undefined}
+          onVerified={(userId, name) => setVerified({ userId, name, invitation: inviteMatch[1] })}
           profile={auth.profile}
           onPreview={auth.previewInvitation}
+          onSignOut={async () => { await auth.signOut('local'); setVerified(undefined); }}
           onTelegramAccept={async (token) => {
             const completed = await auth.acceptStudentInvitationWithTelegram(token);
             if (!completed) return;
@@ -315,8 +335,8 @@ export default function ReppyApp() {
             go('/student', true);
             return result;
           }}
-          onAccept={async (token) => {
-            await auth.acceptInvitation(token);
+          onAccept={async (token, name) => {
+            await auth.acceptInvitation(token, name);
             reloadCurrentData();
             go('/student', true);
           }}
@@ -348,19 +368,10 @@ export default function ReppyApp() {
     );
   }
 
-  if (auth.enabled && path === '/auth/register-trainer') {
-    return <AccountScreen
-      key="unified-auth"
-      initialError={auth.error}
-      onTelegramSignIn={auth.signInWithTelegram}
-      onCompleteRegistration={async (pending, name) => { await auth.finishTelegramTrainerRegistration(pending, name); go('/trainer', true); }}
-      onResumeTelegram={auth.resumeTelegramRedirect}
-      onHome={() => go('/', true)}
-    />;
-  }
-
   if (auth.enabled && auth.status === 'profile-missing') {
-    return <MissingProfileScreen onSignOut={auth.signOut} />;
+    return <MissingProfileScreen key={auth.session?.user.id} email={email} trainerName={path === '/auth/register-trainer' && !completion?.invitation ? completion?.name : undefined}
+      onSignOut={async () => { await auth.signOut(); setVerified(undefined); }}
+      onRegister={email ? auth.registerEmailTrainer : phoneAuthEnabled && auth.session?.user.phone_confirmed_at ? auth.registerPhoneTrainer : undefined} />;
   }
 
   if (auth.enabled && auth.status === 'anonymous' && path === '/') {
@@ -370,6 +381,8 @@ export default function ReppyApp() {
   if (auth.enabled && auth.status !== 'authenticated') {
     return <AccountScreen
       key="unified-auth"
+      register={path === '/auth/register-trainer'}
+      onRegisteredEmail={(userId, name) => setVerified({ userId, name })}
       initialError={auth.error}
       onTelegramSignIn={auth.signInWithTelegram}
       onCompleteRegistration={async (pending, name) => { await auth.finishTelegramTrainerRegistration(pending, name); go('/trainer', true); }}
@@ -378,7 +391,7 @@ export default function ReppyApp() {
     />;
   }
 
-  if (auth.enabled && (path === '/' || path === '/auth/sign-in')) {
+  if (auth.enabled && (path === '/' || path === '/auth/sign-in' || path === '/auth/register-trainer')) {
     return <LoadingScreen progress message="Открываем твой кабинет…" />;
   }
 
@@ -392,27 +405,48 @@ export default function ReppyApp() {
 
   if (!data.loggedIn || path === '/') return <WelcomeScreen onLogin={login} />;
 
+  if (path === '/restore-drafts' && auth.profile) {
+    return <RestoreDrafts key={auth.profile.id} data={data} account={auth.profile} />;
+  }
+
   const area: 'trainer' | 'student' = auth.enabled && auth.profile
     ? auth.profile.role
     : path.startsWith('/student') ? 'student' : 'trainer';
 
   const renderRoute = (route: string) => {
+    if (data.activeWorkoutsOnly && !/^\/(trainer|student)\/(calendar\/)?(workout|assignments)\/[^/]+$/.test(route)) {
+      return <Page className="content-page narrow-page">
+        <PageHeader title="Тренировки на устройстве" />
+        <Paragraph>Сейчас доступны начатые тренировки. Остальные данные появятся после синхронизации.</Paragraph>
+        <Box className="settings-actions">
+          {data.sessions.map(session => <ActionButton key={session.id} icon="workout"
+            onClick={() => go(`/${area}/assignments/${session.assignmentId}`)}>
+            {area === 'trainer' && `${findStudent(data, session.studentId)?.name ?? 'Ученик'} · `}
+            {session.workoutSnapshot.name} · Посмотреть тренировку
+          </ActionButton>)}
+        </Box>
+      </Page>;
+    }
+    const homeOffer = linkAccountId && route === `/${area}`
+      ? <ProfileEmail accountId={linkAccountId} offer online={online} /> : null;
     const profileStudent = area === 'student' ? findStudent(data, data.activeStudentId) : undefined;
     const accountSettings = <ProfileSettings
       details={profileStudent ? <AthleteDetails student={profileStudent} onSave={(student) => dispatch({ type: 'student.update', student })} alwaysExpanded /> : undefined}
       summary={profileStudent ? <StudentSubscriptionCards data={data} student={profileStudent} /> : undefined}
       accountMode={auth.enabled}
+      accountId={linkAccountId}
+      confirmedPhone={auth.session?.user.phone_confirmed_at ? auth.session.user.phone : undefined}
       account={auth.profile ? {
         displayName: auth.profile.displayName,
         role: auth.profile.role,
-        email: auth.session?.user.email?.endsWith('@users.reppy.invalid') ? '' : auth.session?.user.email ?? '',
+        email,
       } : { displayName: area === 'trainer' ? TRAINER_NAME : findStudent(data, data.activeStudentId)?.name ?? 'Ученик', role: area, email: '' }}
       theme={effectiveTheme}
       followsSystem={theme === 'system'}
       onToggleTheme={toggleTheme}
       onSwitchRole={auth.enabled ? undefined : switchRole}
       onReset={resetDemo}
-      onSignOut={auth.enabled ? async () => { await auth.signOut(); go('/', true); } : undefined}
+      onSignOut={auth.enabled ? async () => { await auth.signOut(); setVerified(undefined); go('/', true); } : undefined}
       onOpenDesignKit={area === 'trainer' ? () => go('/trainer/design-kit') : undefined}
       onOpenExerciseLibrary={area === 'trainer' ? () => go('/trainer/exercises') : undefined}
       onConnectTelegram={auth.enabled ? async () => { const link = await auth.createTelegramLink(); window.location.assign(link); } : undefined}
@@ -424,6 +458,7 @@ export default function ReppyApp() {
       if (route === '/trainer/profile') return <Page className="content-page"><PageHeader title="ПРОФИЛЬ" />{accountSettings}</Page>;
       return <TrainerRoutes
         path={route}
+        homeOffer={homeOffer}
         data={data}
         draftIdentity={auth.profile?.id ?? 'demo'}
         dispatch={dispatch}
@@ -437,7 +472,7 @@ export default function ReppyApp() {
         dispatch({ type: 'student.update', student: updated });
       }} settings={accountSettings} />;
     } else {
-      return <StudentRoutes path={route} data={data} dispatch={dispatch} />;
+      return <StudentRoutes path={route} homeOffer={homeOffer} data={data} dispatch={dispatch} />;
     }
   };
 
@@ -452,7 +487,8 @@ export default function ReppyApp() {
         hideBottomNav={modalLayerOpen}
         onNavigate={go}
         onNavigateTab={goToMenuTab}
-        systemStatus={<AppStatusBanner phase={persistencePhase} error={persistenceError} conflict={persistenceConflict} online={online} remote={auth.enabled} onRetry={retryPersistence} onReload={reloadCurrentData} hideSaving />}
+        systemStatus={<AppStatusBanner phase={persistencePhase} error={persistenceError} conflict={persistenceConflict} online={online} remote={auth.enabled} onRetry={retryPersistence} onReload={reloadCurrentData} hideSaving
+          localOnly={data.activeWorkoutsOnly} draftUnavailable={remoteRepository?.workoutRecovery?.unavailable} />}
       >
         <PersistencePhaseContext value={persistencePhase}>
           <DraftAccount.Provider value={auth.profile?.id ?? 'demo'}>
@@ -570,7 +606,7 @@ function SubscriptionCard({ data, student, trainerView, relationshipId }: { data
 }
 
 function AthleteDetails({ student, onSave, alwaysExpanded = false, compact = false }: { student: Student; onSave: (student: Student) => void; alwaysExpanded?: boolean; compact?: boolean }) {
-  const draftKey = `athlete:${student.id}:${compact ? 'compact' : 'full'}`;
+  const draftKey = useAccountDraftKey(`athlete:${student.id}:${compact ? 'compact' : 'full'}`);
   const [restoredDraft] = useState(() => loadUiDraft(draftKey));
   const [expanded, setExpanded] = useState(typeof restoredDraft?.expanded === 'boolean' ? restoredDraft.expanded : alwaysExpanded);
   const [editing, setEditing] = useState(typeof restoredDraft?.editing === 'boolean' ? restoredDraft.editing : false);
@@ -643,7 +679,7 @@ function AthleteDetails({ student, onSave, alwaysExpanded = false, compact = fal
           <Field label={<>Вес, кг</>} ><Input type="number" min="20" max="500" inputMode="decimal" step="0.1" value={weight} onChange={(event) => setWeight(event.target.value)} placeholder="86" /></Field>
         </Box>
         <Field label={<>Пол</>} ><Select value={gender} onChange={(event) => setGender(event.target.value as Student['gender'])}><SelectOption value="not-specified">Не указан</SelectOption><SelectOption value="male">Мужской</SelectOption><SelectOption value="female">Женский</SelectOption></Select></Field>
-        <Field label={<>Мобильный телефон</>} ><Input type="tel" inputMode="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+7 999 123-45-67" /></Field>
+        <Field label={<>Контактный телефон</>} ><Input type="tel" inputMode="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+7 999 123-45-67" /></Field>
         <Field label="Противопоказания и особенности" characterCount={{ length: contraindications.length, limit: 800 }}><Textarea value={contraindications} onChange={(event) => setContraindications(event.target.value)} maxLength={800} placeholder="Например: протрузия поясничного отдела, грыжа, болит левое запястье…" /></Field>
         {validationAttempted && metricError && <FormError>{metricError}</FormError>}
         <ActionButton icon="check" onPointerDown={keepFieldFocus} onClick={save}>Сохранить данные</ActionButton>
@@ -652,14 +688,14 @@ function AthleteDetails({ student, onSave, alwaysExpanded = false, compact = fal
         <Box><DefinitionTerm>Рост</DefinitionTerm><DefinitionValue>{student.height ? `${student.height.toLocaleString('ru-RU')} см` : 'Не указан'}</DefinitionValue></Box>
         <Box><DefinitionTerm>Вес</DefinitionTerm><DefinitionValue>{student.weight ? `${student.weight} кг` : 'Не указан'}</DefinitionValue></Box>
         <Box><DefinitionTerm>Пол</DefinitionTerm><DefinitionValue>{genderLabel}</DefinitionValue></Box>
-        <Box><DefinitionTerm>Телефон</DefinitionTerm><DefinitionValue>{student.phone || 'Не указан'}</DefinitionValue></Box>
+        <Box><DefinitionTerm>Контактный телефон</DefinitionTerm><DefinitionValue>{student.phone || 'Не указан'}</DefinitionValue></Box>
         <Box className="athlete-summary-wide"><DefinitionTerm>Противопоказания и особенности</DefinitionTerm><DefinitionValue>{student.contraindications || 'Не указаны'}</DefinitionValue></Box>
       </DefinitionList></>)}
     </Section>
   );
 }
 
-function ProfileSettings({ details, summary, accountMode, account, theme, followsSystem, onToggleTheme, onSwitchRole, onReset, onSignOut, onOpenDesignKit, onOpenExerciseLibrary, onConnectTelegram, onLoadTelegramConnection }: { details?: ReactNode; summary?: ReactNode; accountMode: boolean; account: { displayName: string; role: 'trainer' | 'student'; email: string }; theme: AppTheme; followsSystem: boolean; onToggleTheme: (system?: boolean) => void; onSwitchRole?: () => void; onReset: () => void; onSignOut?: () => Promise<void>; onOpenDesignKit?: () => void; onOpenExerciseLibrary?: () => void; onConnectTelegram?: () => Promise<void>; onLoadTelegramConnection?: () => Promise<TelegramConnection> }) {
+function ProfileSettings({ accountId, confirmedPhone, details, summary, accountMode, account, theme, followsSystem, onToggleTheme, onSwitchRole, onReset, onSignOut, onOpenDesignKit, onOpenExerciseLibrary, onConnectTelegram, onLoadTelegramConnection }: { accountId?: string; confirmedPhone?: string; details?: ReactNode; summary?: ReactNode; accountMode: boolean; account: { displayName: string; role: 'trainer' | 'student'; email: string }; theme: AppTheme; followsSystem: boolean; onToggleTheme: (system?: boolean) => void; onSwitchRole?: () => void; onReset: () => void; onSignOut?: () => Promise<void>; onOpenDesignKit?: () => void; onOpenExerciseLibrary?: () => void; onConnectTelegram?: () => Promise<void>; onLoadTelegramConnection?: () => Promise<TelegramConnection> }) {
   const [resetConfirmationOpen, setResetConfirmationOpen] = useState(false);
   const [signOutConfirmation, setSignOutConfirmation] = useState(false);
   const [signOutBusy, setSignOutBusy] = useState(false);
@@ -717,7 +753,13 @@ function ProfileSettings({ details, summary, accountMode, account, theme, follow
     <>
     <Section className="profile-identity-card" aria-label="Личные данные">
       <Section className="account-details" aria-label="Данные аккаунта"><InitialsAvatar className="account-avatar" name={account.displayName} length={1} /><Box><Strong>{account.displayName}</Strong><Small>{account.role === 'trainer' ? 'Тренер' : 'Ученик'}</Small>{account.email && <Inline>{account.email}</Inline>}</Box></Section>
+        {accountMode && !account.email && (accountId
+          ? <ProfileEmail accountId={accountId} />
+          : <Paragraph>Почта ещё не подтверждена.</Paragraph>)}
         {accountMode && onConnectTelegram && (telegramConnection?.connected ? <Box className="telegram-connection-status"><Icon name="check" /><Inline><Strong>Telegram подключён</Strong>{telegramConnection.username && <Small>@{telegramConnection.username}</Small>}</Inline></Box> : <ActionButton variant="secondary" icon="arrow-up-right" disabled={telegramBusy || telegramStatusLoading} onClick={() => void connectTelegram()}>{telegramStatusLoading ? 'Проверяем Telegram…' : telegramBusy ? 'Создаём ссылку…' : 'Подключить Telegram'}</ActionButton>)}
+        {accountMode && phoneAuthEnabled && (confirmedPhone
+          ? <Box className="telegram-connection-status"><Icon name="check" /><Inline><Strong>Телефон для входа</Strong><Small>••• ••• {confirmedPhone.slice(-4)}</Small></Inline></Box>
+          : <PhoneAccess link />)}
         {telegramError && <FormError>{telegramError}</FormError>}
       {details}
     </Section>

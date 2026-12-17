@@ -2,7 +2,9 @@ import { UI_ASSETS } from './ui/assets';
 import { ListRow } from './ui/patterns';
 import { SectionHeading, Field } from './ui/patterns';
 import { Page, Paragraph, Inline, Time, Section, Box, Strong, Small, Heading, Fieldset, Legend, Image, PageTitle, LineBreak } from './ui/elements';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { ClearDraftAfterSave, DraftAccount, useAccountDraftKey } from './draft-account';
+import { PersistencePhaseContext, useOnlineStatus } from './ui/app-status';
 import {
   createWorkoutSession,
   dateKey,
@@ -18,7 +20,7 @@ import {
 import type { ReppyCommand } from './reppy-commands';
 import Icon from './ui/icon';
 import EmptyState from './ui/empty-state';
-import { ActionButton, Button, Textarea } from './ui/controls';
+import { ActionButton, Button, FormError, Textarea } from './ui/controls';
 import WorkoutScheduleFields from './ui/workout-schedule-fields';
 import NotFound from './not-found';
 import RoutePageHeader from './route-page-header';
@@ -32,6 +34,7 @@ import {
   assignmentSortValue,
   assignmentTimeLabel,
   formatScheduleDay,
+  scheduleMinute,
 } from './schedule-display';
 import { subscriptionBalance, subscriptionEntriesFor } from './subscription-ledger';
 import { subscriptionBalanceLabel, subscriptionTone } from './workout-display';
@@ -58,6 +61,8 @@ function exercisePreview(workout?: Workout) {
   return workout.exercises.length > 3 ? `${preview} · …` : preview;
 }
 
+type RescheduleDraft = { baseline: string; scheduledFor: string; scheduledTime: string };
+
 function StudentAssignmentDetails({
   data,
   assignment,
@@ -72,16 +77,44 @@ function StudentAssignmentDetails({
   backPath: string;
 }) {
   const workout = findAssignmentWorkout(data, assignment);
-  const draftKey = `reschedule:${assignment.id}`;
-  const [restoredDraft] = useState(() => loadUiDraft(draftKey));
-  const [requestOpen, setRequestOpen] = useState(typeof restoredDraft?.requestOpen === 'boolean' ? restoredDraft.requestOpen : false);
-  const [scheduledFor, setScheduledFor] = useState(isDraftDateString(restoredDraft?.scheduledFor) ? restoredDraft.scheduledFor : assignment.rescheduleRequest?.scheduledFor ?? assignment.scheduledFor);
-  const [scheduledTime, setScheduledTime] = useState(isDraftTimeString(restoredDraft?.scheduledTime) ? restoredDraft.scheduledTime : assignment.rescheduleRequest?.scheduledTime ?? assignment.scheduledTime ?? '18:00');
-
+  const account = useContext(DraftAccount);
+  const phase = useContext(PersistencePhaseContext);
+  const clearAfterSave = useContext(ClearDraftAfterSave);
+  const online = useOnlineStatus();
+  const draftKey = useAccountDraftKey(`reschedule:${assignment.id}`);
+  const baseline = JSON.stringify([assignment.revision, assignment.relationshipId, assignment.scheduledFor, assignment.scheduledTime, assignment.format, assignment.timezone]);
+  const original = { baseline, scheduledFor: assignment.scheduledFor, scheduledTime: assignment.scheduledTime ?? '' };
+  const [draft, setDraft] = useState<RescheduleDraft | null>(() => {
+    const saved = loadUiDraft(draftKey);
+    if (!saved || (!saved.requestOpen && !saved.baseline)) return null;
+    return {
+      baseline: typeof saved.baseline === 'string' ? saved.baseline : baseline,
+      scheduledFor: isDraftDateString(saved.scheduledFor) ? saved.scheduledFor : original.scheduledFor,
+      scheduledTime: isDraftTimeString(saved.scheduledTime) ? saved.scheduledTime : original.scheduledTime,
+    };
+  });
+  const request = assignment.rescheduleRequest;
+  const pending = Boolean(request && draft && phase !== 'idle');
+  if (request && draft && phase === 'idle') setDraft(null);
+  const stale = draft && draft.baseline !== baseline;
+  const now = scheduleMinute(assignment.timezone);
+  const changed = draft && (draft.scheduledFor !== assignment.scheduledFor || draft.scheduledTime !== assignment.scheduledTime);
+  const past = changed && draft.scheduledTime && `${draft.scheduledFor}T${draft.scheduledTime}` < now;
+  const ownsDraft = () => draft && JSON.stringify(loadUiDraft(draftKey)) === JSON.stringify(draft);
+  const changeDraft = (value: RescheduleDraft) => {
+    setDraft(value);
+    saveUiDraft(draftKey, value);
+  };
+  const cancel = () => {
+    if (pending) return;
+    if (ownsDraft()) clearUiDraft(draftKey);
+    setDraft(null);
+  };
   useEffect(() => {
-    if (requestOpen && !assignment.rescheduleRequest) saveUiDraft(draftKey, { requestOpen, scheduledFor, scheduledTime });
-    else clearUiDraft(draftKey);
-  }, [assignment.rescheduleRequest, draftKey, requestOpen, scheduledFor, scheduledTime]);
+    if (!request || phase !== 'idle') return;
+    const stored = loadUiDraft(draftKey);
+    if (request.scheduledFor === stored?.scheduledFor && request.scheduledTime === stored.scheduledTime) clearUiDraft(draftKey);
+  }, [draftKey, phase, request]);
 
   if (!workout) return <NotFound />;
   const activeSession = data.sessions.find((item) => item.assignmentId === assignment.id && !item.completedAt);
@@ -89,8 +122,18 @@ function StudentAssignmentDetails({
   const completed = assignment.status === 'completed' || Boolean(completedSession);
   const assignmentStatus = assignmentStatusLabel(assignment, data.sessions);
   const canStart = !completed && (assignment.format === 'online' || Boolean(activeSession) || assignment.scheduledFor === dateKey());
-  const canRequestReschedule = !completed && !activeSession && assignment.format === 'in-person' && assignment.scheduledFor >= dateKey();
-  const scheduleUnchanged = scheduledFor === assignment.scheduledFor && scheduledTime === assignment.scheduledTime;
+  const canRequestReschedule = !completed && !activeSession && assignment.status === 'assigned' && assignment.format === 'in-person';
+  const canSubmit = canRequestReschedule && changed && !request && !stale && !past && phase === 'idle'
+    && (online || account === 'demo') && draft.scheduledTime && isDraftTimeString(draft.scheduledTime);
+  const send = () => {
+    if (!canSubmit || !draft) return;
+    if (`${draft.scheduledFor}T${draft.scheduledTime}` < scheduleMinute(assignment.timezone)) {
+      setDraft({ ...draft });
+      return;
+    }
+    if (ownsDraft()) clearAfterSave(draftKey);
+    onRequest(draft.scheduledFor, draft.scheduledTime);
+  };
   const entries = assignmentEntries(data, assignment);
   const balance = entries.reduce((total, entry) => total + entry.lessonDelta, 0);
   const hasSubscription = entries.length > 0;
@@ -101,29 +144,40 @@ function StudentAssignmentDetails({
       {assignment.trainerName && <Paragraph>Тренер: {assignment.trainerName}</Paragraph>}
       {simultaneousAssignments(data, assignment) && <Paragraph>На это время назначена ещё одна тренировка. Уточни расписание у тренеров.</Paragraph>}
       <Paragraph className="student-assignment-meta"><Icon name={assignment.format === 'online' ? 'workout' : 'calendar'} /><Inline>{formatScheduleDay(assignment.scheduledFor)}</Inline><Inline aria-hidden="true">·</Inline><Time dateTime={assignmentDateTime(assignment)}>{assignment.format === 'online' ? 'Онлайн · в удобное время' : assignmentTimeLabel(assignment)}</Time></Paragraph>
-      {canStart && <ActionButton className="student-start-button" icon="workout" onClick={onStart}>{activeSession ? 'Продолжить тренировку' : 'Начать тренировку'}</ActionButton>}
-      {!completed && assignment.rescheduleRequest ? <Section className="student-request-status"><Icon name="check" /><Box><Strong>Новое время предложено</Strong><Paragraph>{formatScheduleDay(assignment.rescheduleRequest.scheduledFor)} · {assignment.rescheduleRequest.scheduledTime}</Paragraph><Small>Тренер увидит запрос и подтвердит или отклонит его.</Small></Box></Section> : canRequestReschedule && <ActionButton variant="secondary" className="student-reschedule-button" icon="calendar" aria-expanded={requestOpen} onClick={() => setRequestOpen((current) => !current)}>Предложить другое время</ActionButton>}
+      {canStart && <ActionButton className="student-start-button" icon="workout" disabled={pending} onClick={onStart}>{activeSession ? 'Продолжить тренировку' : 'Начать тренировку'}</ActionButton>}
+      {canRequestReschedule && (request && !pending ? (
+        <Section className="student-request-status" role="status"><Icon name="check" /><Box><Strong>Новое время предложено</Strong><Paragraph>{formatScheduleDay(request.scheduledFor)} · {request.scheduledTime}</Paragraph><Small>Тренер увидит запрос и подтвердит или отклонит его.</Small></Box></Section>
+      ) : draft ? (
+        <Fieldset className="student-reschedule-form" disabled={pending} aria-label="Перенос тренировки">
+          <WorkoutScheduleFields dateLabel="Новая дата" timeLabel="Новое время" min={now.slice(0, 10)} scheduledFor={draft.scheduledFor} scheduledTime={draft.scheduledTime}
+            onDateChange={scheduledFor => changeDraft({ ...draft, scheduledFor })} onTimeChange={scheduledTime => changeDraft({ ...draft, scheduledTime })} />
+          {assignment.timezone && assignment.timezone !== Intl.DateTimeFormat().resolvedOptions().timeZone &&
+            <Small>Часовой пояс занятия · {assignment.timezone}</Small>}
+          {stale ? <FormError>Назначение изменилось. Нажми «Отмена» и выбери время заново.</FormError>
+            : pending && phase === 'error' ? <FormError>Отправка не подтверждена. Выбранные дата и время остались в форме.</FormError>
+            : past && <FormError>Выбери дату и время, которые ещё не прошли.</FormError>}
+          <ActionButton icon="check" disabled={!canSubmit} onClick={send}>{pending && phase === 'saving' ? 'Отправляем…' : 'Отправить тренеру'}</ActionButton>
+          {!pending && <ActionButton variant="secondary" onClick={cancel}>Отмена</ActionButton>}
+        </Fieldset>
+      ) : (
+        <ActionButton variant="secondary" className="student-reschedule-button" icon="calendar" onClick={() => changeDraft(original)}>Предложить другое время</ActionButton>
+      ))}
 
-      {canRequestReschedule && requestOpen && !assignment.rescheduleRequest && <Section className="student-reschedule-form">
-        <WorkoutScheduleFields dateLabel="Новая дата" timeLabel="Новое время" scheduledFor={scheduledFor} scheduledTime={scheduledTime} onDateChange={setScheduledFor} onTimeChange={setScheduledTime} />
-        <ActionButton icon="check" disabled={!scheduledFor || scheduledFor < dateKey() || !scheduledTime || scheduleUnchanged} onClick={() => { clearUiDraft(draftKey); onRequest(scheduledFor, scheduledTime); setRequestOpen(false); }}>Отправить тренеру</ActionButton>
-      </Section>}
-
-      {canStart && balance <= 0 && <Section className="subscription-warning debt student-debt-warning">
+      {canStart && !data.activeWorkoutsOnly && balance <= 0 && <Section className="subscription-warning debt student-debt-warning">
         <Icon name="minus" />
         <Box><Strong>{subscriptionBalanceLabel(balance, hasSubscription)}</Strong><Small>Эту тренировку можно завершить в долг. Занятие спишется как обычно.</Small></Box>
       </Section>}
 
       {completedSession && <ActionButton variant="secondary" icon="check" onClick={() => go(`/student/calendar/sessions/${completedSession.id}`)}>Посмотреть результат</ActionButton>}
-      {!completed && !canStart && <Paragraph>{assignment.scheduledFor < dateKey() ? 'Назначенный день уже прошёл. Свяжись с тренером, чтобы выбрать новое время.' : 'Очную тренировку можно начать в назначенный день.'}</Paragraph>}
-      <SectionHeading title={<>Упражнения</>} className="workout-plan-heading"></SectionHeading>
+      {!completed && !canStart && <Paragraph>{assignment.scheduledFor < dateKey() ? 'Назначенный день уже прошёл.' : 'Очную тренировку можно начать в назначенный день.'}</Paragraph>}
+      <SectionHeading title={activeSession ? 'Упражнения по плану' : 'Упражнения'} className="workout-plan-heading" />
       <ReadOnlyExerciseList workout={workout} />
     </Page>
   );
 }
 
 
-function StudentHome({ data, onOpen }: { data: DemoState; onOpen: (assignmentId: string) => void }) {
+function StudentHome({ data, homeOffer, onOpen }: { data: DemoState; homeOffer?: ReactNode; onOpen: (assignmentId: string) => void }) {
   const horizon = new Date();
   horizon.setDate(horizon.getDate() + 14);
   const started = new Set(data.sessions.filter(item => !item.completedAt).map(item => item.assignmentId));
@@ -142,6 +196,7 @@ function StudentHome({ data, onOpen }: { data: DemoState; onOpen: (assignmentId:
 
   return (
     <Page className="content-page student-page">
+      {!mainSession && homeOffer}
       {(hasSubscription || trainerCount > 1) && <Button type="button" className={`student-subscription-status ${trainerCount > 1 ? '' : subscriptionTone(balance)}`} aria-label="Абонемент: открыть профиль" onClick={() => go('/student/profile')}>
         <Inline><Icon name={trainerCount > 1 ? 'users' : balance > 0 ? 'check' : 'minus'} /></Inline>
         <Box><Small>АБОНЕМЕНТ</Small><Strong>{trainerCount > 1 ? `${balance} занятий у ${trainerCount} тренеров` : subscriptionBalanceLabel(balance)}</Strong></Box>
@@ -154,6 +209,7 @@ function StudentHome({ data, onOpen }: { data: DemoState; onOpen: (assignmentId:
         </Section>
       ) : <EmptyState icon="sun" title="Две недели свободны" text={STUDENT_COPY.emptyAssignments} />}
 
+      {mainSession && homeOffer}
       <StudentExerciseProgress data={data} studentId={data.activeStudentId} go={go} area="student" hideEmpty compact />
 
       {laterAssignments.length > 0 && <Section className="student-upcoming">
@@ -169,7 +225,8 @@ function StudentHome({ data, onOpen }: { data: DemoState; onOpen: (assignmentId:
 
 
 function WorkoutFeedback({ data, session, backPath, onComplete }: { data: DemoState; session: WorkoutSession; backPath: string; onComplete: (mood: MoodRating, comment: string) => void }) {
-  const draftKey = `feedback:${session.id}`;
+  const clearAfterSave = useContext(ClearDraftAfterSave);
+  const draftKey = useAccountDraftKey(`feedback:${session.id}`);
   const [restoredDraft] = useState(() => loadUiDraft(draftKey));
   const [mood, setMood] = useState<MoodRating | null>(restoredDraft?.mood === 'great' || restoredDraft?.mood === 'good' || restoredDraft?.mood === 'tired' || restoredDraft?.mood === 'hard' ? restoredDraft.mood : null);
   const [comment, setComment] = useState(typeof restoredDraft?.comment === 'string' ? restoredDraft.comment : '');
@@ -195,13 +252,21 @@ function WorkoutFeedback({ data, session, backPath, onComplete }: { data: DemoSt
           </Box>
         </Fieldset>
         <Field label={<>Комментарий тренеру <Small>необязательно</Small></>} className="comment-field" htmlFor="workout-comment" characterCount={{ length: comment.length, limit: 280 }}><Textarea id="workout-comment" maxLength={280} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Например: последние подходы дались тяжело, но технику удержал" /></Field>
-        <ActionButton icon="check" disabled={!mood} onClick={() => { if (!mood) return; clearUiDraft(draftKey); onComplete(mood, comment); }}>Сохранить результат</ActionButton>
+        <ActionButton icon="check" disabled={!mood} onClick={() => { if (!mood) return; clearAfterSave(draftKey); onComplete(mood, comment); }}>Сохранить результат</ActionButton>
       </Section>
     </Page>
   );
 }
 
 function WorkoutSuccess({ data, session, backPath }: { data: DemoState; session: WorkoutSession; backPath: string }) {
+  const phase = useContext(PersistencePhaseContext);
+  if (!session.completedAt) return <NotFound />;
+  if (phase !== 'idle') return (
+    <Page className="success-screen">
+      <Section role="status"><Strong>{phase === 'error' ? 'Сохранение не подтверждено' : 'Сохраняем результат…'}</Strong></Section>
+      <ActionButton variant="secondary" onClick={() => go(backPath, true)}>Вернуться к расписанию</ActionButton>
+    </Page>
+  );
   const workout = findSessionWorkout(data, session);
   const assignment = data.assignments.find((item) => item.id === session.assignmentId);
   const balance = assignment ? assignmentEntries(data, assignment).reduce((total, entry) => total + entry.lessonDelta, 0) : subscriptionBalance(data.subscriptionEntries, session.studentId);
@@ -216,7 +281,7 @@ function WorkoutSuccess({ data, session, backPath }: { data: DemoState; session:
   );
 }
 
-export default function StudentRoutes({ path, data, dispatch }: { path: string; data: DemoState; dispatch: (command: ReppyCommand) => void }) {
+export default function StudentRoutes({ path, data, homeOffer, dispatch }: { path: string; data: DemoState; homeOffer?: ReactNode; dispatch: (command: ReppyCommand) => void }) {
   const [progressPath, progressSearch = ''] = path.split('?');
   const menuRoot = path.startsWith('/student/calendar/') ? '/student/calendar' : '/student';
   const assignmentDetailsMatch = path.match(/^\/student\/(?:calendar\/)?assignments\/([^/]+)$/);
@@ -250,7 +315,8 @@ export default function StudentRoutes({ path, data, dispatch }: { path: string; 
         dispatch({ type: 'assignment.update', assignment: { ...assignment, rescheduleRequest: { scheduledFor, scheduledTime, requestedAt: new Date().toISOString() } } });
       }}
       onStart={() => go(`${menuRoot}/workout/${assignment.id}`)}
-    /> : <NotFound />;
+    /> : <Page className="content-page"><EmptyState icon="calendar" title="Тренировка недоступна" text="Проверь актуальное расписание."
+      action="Вернуться к расписанию" onAction={() => go(menuRoot, true)} /></Page>;
   }
   if (activeMatch) {
     const assignment = data.assignments.find((item) => item.id === activeMatch[1]);
@@ -260,6 +326,7 @@ export default function StudentRoutes({ path, data, dispatch }: { path: string; 
     if (assignment && workout && assignment.status === 'completed' && completedSession) return <WorkoutSuccess data={data} session={completedSession} backPath={menuRoot} />;
     if (!assignment || !workout) return <NotFound />;
     return <ActiveWorkout
+      localOnly={data.activeWorkoutsOnly}
       workout={workout}
       session={session}
       student={data.students.find((item) => item.id === assignment.studentId)}
@@ -294,6 +361,6 @@ export default function StudentRoutes({ path, data, dispatch }: { path: string; 
     const session = data.sessions.find((item) => item.id === resultMatch[1] && item.studentId === data.activeStudentId);
     return session ? <SessionResult data={data} session={session} onFeedback={(mood, comment) => dispatch({ type: 'session.feedback', sessionId: session.id, mood, comment })} /> : <NotFound />;
   }
-  if (path === '/student') return <StudentHome data={data} onOpen={(assignmentId) => go(`/student/assignments/${assignmentId}`)} />;
+  if (path === '/student') return <StudentHome data={data} homeOffer={homeOffer} onOpen={(assignmentId) => go(`/student/assignments/${assignmentId}`)} />;
   return <NotFound />;
 }

@@ -21,6 +21,15 @@ for (const theme of ['dark', 'light'] as const) {
         await expect(weight).toHaveAttribute('inputmode', 'decimal');
         await weight.fill('7,25');
         await weight.press('Tab');
+        if (mode !== 'plan' && width === 844) {
+          await page.evaluate(() => Promise.all(document.getAnimations().filter(a =>
+            a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))));
+          await expect.poll(() => page.evaluate(() => {
+            const field = document.activeElement?.getBoundingClientRect();
+            const finish = document.querySelector('.exercise-navigation')?.getBoundingClientRect();
+            return Boolean(field && finish && field.top >= 0 && field.bottom <= finish.top && finish.top <= innerHeight);
+          })).toBe(true);
+        }
         await page.screenshot({ path: testInfo.outputPath('comma-weight.png'), animations: 'disabled' });
         await expect(weight).toHaveValue('7.25');
 

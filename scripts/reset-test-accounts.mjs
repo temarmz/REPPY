@@ -7,6 +7,11 @@ if (missing.length) throw new Error(`Заполните ${missing.join(', ')} в
 const emails = [...new Set(process.env.REPPY_TEST_ACCOUNT_EMAILS.split(',').map((value) => value.trim().toLowerCase()).filter(Boolean))];
 if (!emails.length) throw new Error('REPPY_TEST_ACCOUNT_EMAILS должен содержать хотя бы один email.');
 const execute = process.argv.includes('--execute');
+const target = new URL(process.env.SUPABASE_URL);
+if (!['localhost', '127.0.0.1', 'host.docker.internal'].includes(target.hostname)
+    && target.origin !== 'https://nueevatykajichtakdnc.supabase.co') {
+  throw new Error('Сброс тестовых аккаунтов доступен только локально и в reppy-preview-ci.');
+}
 const includeTelegramAccounts = process.argv.includes('--include-telegram');
 if (execute && process.env.REPPY_CONFIRM_TEST_RESET !== 'DELETE') {
   throw new Error('Для удаления явно установите REPPY_CONFIRM_TEST_RESET=DELETE в .env.admin.local.');

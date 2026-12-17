@@ -1,6 +1,17 @@
 import Foundation
 
 public enum APIError: LocalizedError, Equatable {
+    static func connectionMessage(for error: Error) -> String? {
+        let failure = error as NSError
+        guard failure.domain == NSURLErrorDomain, !isCancellation(error) else { return nil }
+        switch URLError.Code(rawValue: failure.code) {
+        case .cannotFindHost, .dnsLookupFailed:
+            return "Не удалось найти сервер REPPY. Попробуй ещё раз позже."
+        default:
+            return "Связь прервалась. Проверь подключение и попробуй ещё раз."
+        }
+    }
+
     public static func isCancellation(_ error: Error) -> Bool {
         #if compiler(>=5.5)
         if error is CancellationError { return true }
@@ -13,7 +24,7 @@ public enum APIError: LocalizedError, Equatable {
         switch self {
         case .message(let message): return message
         case .conflict: return "Данные изменились на другом устройстве. Загрузи актуальную версию перед сохранением."
-        case .signedOut: return "Сессия истекла. Войди через Telegram снова."
+        case .signedOut: return "Сессия истекла. Войди снова."
         case .invalidResponse: return "Сервер вернул неожиданный ответ. Попробуй ещё раз."
         }
     }
@@ -84,7 +95,29 @@ public enum BackendHTTP {
 }
 
 public struct AuthSession: Codable, ReppySendable {
-    public struct User: Codable, ReppySendable { public let id: String }
+    public struct User: Codable, ReppySendable {
+        public let id: String
+        public var phone: String?
+        public var phone_confirmed_at: String?
+        public var email: String?
+        public var email_confirmed_at: String?
+        var canLinkEmail: Bool {
+            let address = email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+            return address.isEmpty || address.hasSuffix("@users.reppy.invalid")
+        }
+        var confirmedEmail: String? {
+            guard let email, email_confirmed_at?.isEmpty == false else { return nil }
+            return EmailOTP.address(email)
+        }
+        var confirmedPhone: String? {
+            guard let phone, phone_confirmed_at?.isEmpty == false else { return nil }
+            return PhoneOTP.number(phone.hasPrefix("+") ? phone : "+" + phone)
+        }
+    }
+    // Only the Keychain session carries this local, unaccepted invitation.
+    var pendingInvitation: String?
+    var pendingStudentName: String?
+    var pendingTrainerName: String?
     public var access_token: String
     public var refresh_token: String
     public var expires_at: Double?
@@ -97,5 +130,30 @@ public struct AuthSession: Codable, ReppySendable {
         if copy.expires_at == nil { copy.expires_at = now.timeIntervalSince1970 + (expires_in ?? 3600) }
         guard let expiry = copy.expires_at, expiry.isFinite else { throw APIError.invalidResponse }
         return copy
+    }
+}
+
+enum EmailOTP {
+    static func address(_ raw: String) -> String? {
+        let email = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard email.utf8.count <= 254, !email.hasSuffix(".invalid"),
+              !email.contains(".."), !email.hasPrefix("."), !email.contains(".@"),
+              email.range(of: #"^[^\s@]{1,64}@[^\s@.]+(?:\.[^\s@.]+)+$"#, options: .regularExpression) != nil
+        else { return nil }
+        return email
+    }
+    static func validCode(_ value: String) -> Bool {
+        value.utf8.count == 6 && value.utf8.allSatisfy { (48...57).contains($0) }
+    }
+}
+
+enum PhoneOTP {
+    static func number(_ raw: String) -> String? {
+        let value = raw.filter { !$0.isWhitespace && !"()-".contains($0) }
+        guard value.range(of: #"^(?:\+7|8)9[0-9]{9}$"#, options: .regularExpression) != nil else { return nil }
+        return "+7" + value.suffix(10)
+    }
+    static func validCode(_ value: String) -> Bool {
+        EmailOTP.validCode(value)
     }
 }

@@ -44,7 +44,7 @@ private struct ReppyStudentFacts: View {
             fact("Рост", student.height_cm.map { "\($0.reppyNumber) см" } ?? "Не указан")
             fact("Вес", student.weight_kg.map { "\($0.reppyNumber) кг" } ?? "Не указан")
             fact("Пол", student.gender == "male" ? "Мужской" : student.gender == "female" ? "Женский" : "Не указан")
-            fact("Телефон", student.phone?.isEmpty == false ? student.phone! : "Не указан")
+            fact("Контактный телефон", student.phone?.isEmpty == false ? student.phone! : "Не указан")
         }
     }
     private func fact(_ label: String, _ value: String) -> some View {

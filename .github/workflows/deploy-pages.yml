@@ -67,6 +67,8 @@ jobs:
         run: npx playwright install --with-deps chromium webkit
       - name: Build site for WebKit operations
         run: npm run build:pages
+      - name: Check iPhone invitation association in the static build
+        run: node scripts/check-universal-links.mjs
       - name: Check WebKit history and recovery operations
         run: npm run test:ops:web
       - name: Rehearse immutable static rollback

@@ -16,7 +16,7 @@ for (const theme of ['dark', 'light'] as const) {
     await page.locator('.topbar').getByRole('button', { name: 'Профиль', exact: true }).click();
     const edit = page.getByRole('button', { name: 'Редактировать', exact: true });
     await edit.click();
-    const phone = page.getByLabel('Мобильный телефон');
+    const phone = page.getByLabel('Контактный телефон');
     const previousPhone = await phone.inputValue();
     await phone.fill('+7 123 456 78 90');
     await page.getByRole('button', { name: 'Отмена' }).click();

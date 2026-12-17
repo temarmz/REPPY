@@ -49,7 +49,7 @@ test('пустой прогресс скрыт на главной ученик�
  await page.goto('/#/student'); await page.reload();
  await expect(page.getByRole('region', { name: 'Последний прогресс' })).toHaveCount(0);
  await page.goto('/#/trainer/clients/invite'); await page.getByLabel('Имя ученика').fill('Новый ученик');
- await page.getByRole('button', { name: 'Продолжить', exact: true }).click();
+ await page.getByRole('button', { name: 'Создать ссылку', exact: true }).click();
  const output = page.locator('.invite-ready output'); await expect(output).toBeVisible();
  await expect(page.locator('.invite-ready')).toHaveCSS('gap', '16px');
  expect(await output.evaluate((element) => getComputedStyle(element).backgroundColor)).not.toBe('rgb(8, 10, 8)');

@@ -3,6 +3,15 @@ import SwiftUI
 struct DashboardScreen: View {
     @EnvironmentObject private var store: AppStore
     @AppStorage("showAllScheduleDays") private var showAllDays = false
+    @State private var emailOpen = false
+    @ViewBuilder private var emailPrompt: some View {
+        if let account = store.emailPromptAccount {
+            EmailLinkPrompt(account: account) { emailOpen = true }
+                .id(account)
+                .disabled(store.busy)
+        }
+    }
+
     private func upcoming(today: String, horizon: String) -> [Assignment] {
         let activeSessionAssignments = Set(store.data.sessions.map(\.assignment_id))
         let ownRelationshipIDs = store.ownRelationshipIDs
@@ -19,7 +28,13 @@ struct DashboardScreen: View {
             let horizon = ReppyDate.day(Calendar.current.date(byAdding: .day, value: 14, to: todayDate)!)
             let upcoming = upcoming(today: today, horizon: horizon)
             let byDay = Dictionary(grouping: upcoming, by: \.scheduled_for)
+            let started = Set(store.data.sessions.filter { $0.completed_at == nil }.map(\.assignment_id))
             if store.isTrainer {
+                let activeToday = byDay[today, default: []].contains { started.contains($0.id) }
+                if !activeToday { emailPrompt }
+                if store.data.students.isEmpty {
+                    ReppyLink(title: "Пригласить ученика", icon: "plus", kind: .primary) { InviteStudentScreen() }
+                }
                 ForEach(store.data.assignments.filter { $0.reschedule_requested_at != nil }) { assignment in
                     ReppyCard {
                         ReppyHeading(text: "Запрос переноса")
@@ -33,6 +48,7 @@ struct DashboardScreen: View {
                 }
                 if byDay[today, default: []].isEmpty { ReppyCaption(text: "Тренировок нет") }
                 ForEach(byDay[today, default: []]) { AssignmentAgendaRow(assignment: $0, schedule: true) }
+                if activeToday { emailPrompt }
                 ReppyRow {
                     ReppyStack(compact: true) { ReppyHeading(text: "Дальше"); ReppyCaption(text: "Ближайшие две недели") }
                     ReppyToggle(title: "Все дни", value: $showAllDays).fixedSize(horizontal: true, vertical: false)
@@ -53,9 +69,10 @@ struct DashboardScreen: View {
                     }
                 }
             } else {
-                let started = Set(store.data.sessions.filter { $0.completed_at == nil }.map(\.assignment_id))
                 let waiting = upcoming.filter { !started.contains($0.id) }
                 let studentUpcoming = upcoming.filter { started.contains($0.id) } + waiting.filter { $0.scheduled_for >= today } + waiting.filter { $0.scheduled_for < today }
+                let hasActive = studentUpcoming.first.map { started.contains($0.id) } ?? false
+                if !hasActive { emailPrompt }
                 if store.ownRelationshipIDs.count == 1 && !store.ownSubscriptions.isEmpty {
                     NavigationLink { ProfileScreen() } label: { ReppyBalanceSummary(balance: store.ownBalance) }.buttonStyle(.plain).accessibilityLabel("Абонемент: открыть профиль")
                 }
@@ -64,6 +81,7 @@ struct DashboardScreen: View {
                 }
                 if let first = studentUpcoming.first { AssignmentCard(assignment: first, focus: true) }
                 else { ReppyEmpty(title: "Две недели свободны", message: "На ближайшие две недели тренер пока ничего не назначил.", icon: "sun.max") }
+                if hasActive { emailPrompt }
                 ExerciseProgressSummary(relationshipIDs: store.ownRelationshipIDs, hideEmpty: true, compact: true)
                 if studentUpcoming.count > 1 {
                     ReppyHeading(text: "Следующие тренировки")
@@ -71,6 +89,32 @@ struct DashboardScreen: View {
                 }
             }
         }.refreshable { await store.reload() }
+            .sheet(isPresented: $emailOpen) { EmailLinkScreen() }
+    }
+}
+
+private struct EmailLinkPrompt: View {
+    @AppStorage private var postponed: Bool
+    let open: () -> Void
+
+    init(account: String, open: @escaping () -> Void) {
+        _postponed = AppStorage(wrappedValue: false, "emailLinkPostponed." + account.lowercased())
+        self.open = open
+    }
+
+    var body: some View {
+        if !postponed {
+            ReppyCard {
+                ReppyStack(compact: true) {
+                    ReppyHeading(text: "Добавь почту для входа")
+                    ReppyCaption(text: "Чтобы входить в REPPY по коду из письма.")
+                }
+                ReppyActionGroup {
+                    ReppyButton(title: "Привязать почту", kind: .primary, compact: true, action: open)
+                    ReppyButton(title: "Позже", compact: true) { postponed = true }
+                }
+            }
+        }
     }
 }
 struct AssignmentAgendaRow: View {

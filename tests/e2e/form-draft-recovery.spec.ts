@@ -48,7 +48,7 @@ for (const theme of ['dark', 'light'] as const) {
           await name.fill('Recovered student');
           await page.reload();
           await expect(name).toHaveValue('Recovered student');
-          await page.getByRole('button', { name: 'Продолжить', exact: true }).click();
+          await page.getByRole('button', { name: 'Создать ссылку', exact: true }).click();
           await expect(page.getByText('Recovered student почти в команде')).toBeVisible();
           await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('reppy-demo-v0')!).students.filter((item: { name: string }) => item.name === 'Recovered student').length)).toBe(1);
         } else if (form === 'profile') {

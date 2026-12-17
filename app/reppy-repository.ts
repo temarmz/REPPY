@@ -3,6 +3,7 @@ import {
   migrateDemoState,
   type DemoState,
   type Student,
+  type WorkoutSession,
 } from './reppy-data.ts';
 import type { ReppyCommand } from './reppy-commands.ts';
 
@@ -27,9 +28,15 @@ export function isReppyConflictError(reason: unknown): reason is ReppyConflictEr
 export type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 export interface ReppyRepository {
+  workoutRecovery?: {
+    readonly pending: WorkoutSession[];
+    readonly unavailable: boolean;
+    stage(session: WorkoutSession, state: DemoState): void;
+    discard(): void;
+  };
   load(options?: { accept?: () => boolean }): Promise<DemoState>;
   save(state: DemoState): Promise<void>;
-  execute?(command: ReppyCommand, state: DemoState): Promise<void>;
+  execute?(command: ReppyCommand, state: DemoState, options?: { accept: () => boolean }): Promise<void>;
   clear(): Promise<void>;
   subscribe?(onChange: () => void): () => void;
   createStudentInvitation?(name: string, studentId?: string): Promise<{

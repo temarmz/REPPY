@@ -1,6 +1,8 @@
 import { profileAction } from './profile-action';
 import { expect, test, type Page } from '@playwright/test';
 
+const newSessionRoute = /#\/trainer\/sessions\/[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
+
 async function openFreshDemo(page: Page) {
   await page.goto('/');
   await page.evaluate(() => window.localStorage.clear());
@@ -75,7 +77,14 @@ test('внутренний дизайн-кит собирает реальные
   await expect(page.getByRole('heading', { name: 'Поля' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Карточка упражнения' })).toBeVisible();
   await expect(page.locator('.design-kit-button-grid [data-ui-control="action"]')).toHaveCount(4);
-  await expect(page.locator('[data-ui-control="text-field"]')).toHaveCount(1);
+  const textFields = page.locator('[data-ui-control="text-field"]');
+  await expect(textFields).toHaveCount(2);
+  await expect(textFields.and(page.getByLabel('Название тренировки', { exact: true }))).toHaveValue('Грудь и плечи');
+  const sampleCode = textFields.and(page.getByLabel('Код из письма', { exact: true }));
+  await expect(sampleCode).toHaveAttribute('autocomplete', 'one-time-code');
+  await expect(sampleCode).toHaveAttribute('inputmode', 'numeric');
+  await sampleCode.fill('012 345');
+  await expect(sampleCode).toHaveValue('012345');
   await expect(page.locator('[data-ui-control="schedule-fields"]')).toHaveCount(1);
 
   const scheduleFields = page.getByRole('group', { name: 'Дата и время тренировки' });
@@ -981,7 +990,7 @@ test('тренер может завершить занятие в долг и �
   await expect(finishDialog.getByRole('switch', { name: 'Списать одно занятие' })).toHaveAttribute('aria-checked', 'true');
   await finishDialog.getByRole('button', { name: 'Подтвердить завершение' }).click();
 
-  await expect(page).toHaveURL(/#\/trainer\/sessions\/session-/);
+  await expect(page).toHaveURL(newSessionRoute);
   await expect(page.getByRole('main').getByText('Одно занятие списано')).toBeVisible();
   await page.getByRole('button', { name: 'Назад' }).click();
   await expect(page.getByRole('main').getByText('1 занятие в долг', { exact: true })).toBeVisible();
@@ -1061,12 +1070,13 @@ test('тренер ведёт занятие, правит его в момен�
   await expect(squatCard.getByText('Квадрицепс · Штанга')).toBeVisible();
   const firstSquatSetButton = page.getByRole('button', { name: 'Завершить подход 1 — Приседания' });
   await expect(firstSquatSetButton).toHaveCount(0);
-  const controlHeights = await Promise.all([
+  const iconButtons = [
     page.getByRole('button', { name: 'Порядок упражнений', exact: true }),
     squatCard.getByRole('button', { name: 'Как выполнять — Приседания' }),
     squatCard.getByRole('button', { name: 'Действия — Приседания' }),
-  ].map(async (control) => (await control.boundingBox())?.height));
-  expect(new Set(controlHeights).size).toBe(1);
+  ];
+  await expect.poll(() => Promise.all(iconButtons.map(async control =>
+    (await control.boundingBox())?.height))).toEqual([44, 44, 44]);
   const commentBox = await squatCard.getByRole('button', { name: 'Добавить комментарий' }).boundingBox();
   const setsBox = await squatCard.getByRole('group', { name: 'Подходы — Приседания' }).boundingBox();
   expect(Math.abs(commentBox!.x - setsBox!.x)).toBeLessThanOrEqual(2);
@@ -1188,7 +1198,7 @@ test('тренер ведёт занятие, правит его в момен�
   await page.getByRole('switch', { name: 'Списать одно занятие' }).click();
   await page.getByRole('button', { name: 'Подтвердить завершение' }).click();
 
-  await expect(page).toHaveURL(/#\/trainer\/sessions\/session-/);
+  await expect(page).toHaveURL(newSessionRoute);
   await expect(page.getByText('РЕЗУЛЬТАТ ЗАПОЛНИЛ')).toHaveCount(0);
   await expect(page.getByRole('main').getByText('Занятие не списано')).toBeVisible();
   await expect(page.getByRole('main').getByText('Колени держи по линии стоп')).toBeVisible();
@@ -1200,7 +1210,7 @@ test('тренер ведёт занятие, правит его в момен�
   await expect(repeatedSquat.getByLabel('КГ').first()).toHaveValue('72.5');
   await expect(repeatedSquat.getByLabel('ПОВТОРЫ').first()).toHaveValue('6');
   await page.goBack();
-  await expect(page).toHaveURL(/#\/trainer\/sessions\/session-/);
+  await expect(page).toHaveURL(newSessionRoute);
 
   await page.getByRole('button', { name: 'Удалить тренировку' }).click();
   const deleteDialog = page.getByRole('alertdialog');

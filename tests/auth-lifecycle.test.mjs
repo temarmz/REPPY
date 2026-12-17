@@ -17,6 +17,7 @@ const telegramUrl = moduleUrl('export const acceptInvitationWithTelegram = () =>
 const hooks = await import(hooksUrl);
 const dependency = await import(clientUrl);
 const source = readFileSync(new URL('../app/reppy-auth.ts', import.meta.url), 'utf8')
+  .replace("'./workout-recovery.ts'", JSON.stringify(new URL('../app/workout-recovery.ts', import.meta.url).href))
   .replace("'react'", JSON.stringify(hooksUrl))
   .replace("'./supabase-client'", JSON.stringify(clientUrl))
   .replace("'./telegram-login'", JSON.stringify(telegramUrl));
@@ -51,6 +52,17 @@ test('a queued profile load cannot start after a newer sign-out event', async t 
   assert.equal(f.requests.length, 0);
   f.timers.shift()();
   assert.equal(hooks.state[2], 'anonymous');
+  assert.equal(hooks.state[1], null);
+});
+
+test('an unreachable profile without an active workout has a readable connection error', async t => {
+  const f = fixture(t);
+  f.emit('new-account');
+  f.timers.shift()();
+  f.requests[0].resolve({ data: null, error: { message: 'TypeError: Failed to fetch' } });
+  await new Promise(setImmediate);
+  assert.equal(hooks.state[2], 'error');
+  assert.match(hooks.state[3], /Проверь соединение/);
   assert.equal(hooks.state[1], null);
 });
 

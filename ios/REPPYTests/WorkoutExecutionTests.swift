@@ -6,6 +6,24 @@ import XCTest
 #endif
 
 final class WorkoutExecutionTests: XCTestCase {
+    func testPlannedAndActualStartLabelsUseDifferentClocks() throws {
+        let data = try TestFixtures.load()
+        var assignment = try XCTUnwrap(data.assignments.first)
+        var session = try XCTUnwrap(data.sessions.first)
+        assignment.format = .inPerson
+        assignment.scheduled_for = "2035-05-17"
+        assignment.scheduled_time = "18:15:00"
+        let start = ReppyDate.fromDay("2035-05-18").addingTimeInterval((9 * 60 + 5) * 60)
+        session.started_at = ReppyDate.timestamp(start)
+        session.completed_at = ReppyDate.timestamp(start.addingTimeInterval(3600))
+        XCTAssertEqual(assignment.plannedStartLabel, "Начало по плану · 17 мая · 18:15")
+        XCTAssertEqual(session.actualStartLabel, "Фактическое начало · 18 мая · 09:05")
+        assignment.format = .online
+        XCTAssertEqual(assignment.plannedStartLabel, "По плану · 17 мая · Онлайн")
+        session.started_at = "invalid"
+        XCTAssertEqual(session.actualStartLabel, "Фактическое начало · —")
+    }
+
     func testWebWorkoutWithoutCreationTimestamp() throws {
         let data = try TestFixtures.load()
         var session = try XCTUnwrap(data.sessions.first)

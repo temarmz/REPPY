@@ -49,6 +49,11 @@ function EditableNumberInput({ value, onChange, inputMode = 'numeric' }: { value
     onBlur={() => setDraft(null)} onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()} />;
 }
 
+function setFieldLabel(exercise: WorkoutExercise, exerciseIndex: number, setNumber: number, weight = false) {
+  const metric = weight ? 'Вес в кг' : exercise.measureType === 'duration' ? 'Секунды' : 'Повторы';
+  return `${metric}, подход ${setNumber}, упражнение ${exerciseIndex + 1} — ${exercise.name}`;
+}
+
 function SetCountControl({
   exerciseName,
   count,
@@ -208,8 +213,8 @@ export function PlanExerciseCard({
           <Card className={'set-card plan-set-card ' + (bodyweight ? 'bodyweight' : '')} key={setIndex}>
             <Box className="set-number"><Strong>{setIndex + 1}</Strong></Box>
             <Box className={'set-metrics ' + (bodyweight ? 'single-metric' : '')}>
-              <Field label={<>{exercise.measureType === 'duration' ? 'СЕКУНДЫ' : 'ПОВТОРЫ'}</>} ><EditableNumberInput value={set.targetReps} inputMode="numeric" onChange={(targetReps) => onSetChange(setIndex, { targetReps })} /></Field>
-              {!bodyweight && <Field label={<>КГ</>} ><EditableNumberInput value={set.targetWeight} inputMode="decimal" onChange={(targetWeight) => onSetChange(setIndex, { targetWeight })} /></Field>}
+              <Field label={setFieldLabel(exercise, index, setIndex + 1)}><EditableNumberInput value={set.targetReps} inputMode="numeric" onChange={(targetReps) => onSetChange(setIndex, { targetReps })} /></Field>
+              {!bodyweight && <Field label={setFieldLabel(exercise, index, setIndex + 1, true)}><EditableNumberInput value={set.targetWeight} inputMode="decimal" onChange={(targetWeight) => onSetChange(setIndex, { targetWeight })} /></Field>}
             </Box>
           </Card>
         ))}
@@ -261,8 +266,8 @@ export function ActiveExerciseCard({
           <Card className="set-card plan-set-card" key={result.setNumber}>
             <Box className="set-number"><Strong>{result.setNumber}</Strong></Box>
             <Box className={'set-metrics ' + (exercise.loadMode === 'bodyweight' ? 'single-metric' : '')}>
-              <Field label={<>{exercise.measureType === 'duration' ? 'СЕКУНДЫ' : 'ПОВТОРЫ'}</>} ><EditableNumberInput value={result.actualReps} inputMode="numeric" onChange={(actualReps) => onResultChange(result.setNumber, { actualReps })} /></Field>
-              {exercise.loadMode !== 'bodyweight' && <Field label={<>КГ</>} ><EditableNumberInput value={result.actualWeight} inputMode="decimal" onChange={(actualWeight) => onResultChange(result.setNumber, { actualWeight })} /></Field>}
+              <Field label={setFieldLabel(exercise, index, result.setNumber)}><EditableNumberInput value={result.actualReps} inputMode="numeric" onChange={(actualReps) => onResultChange(result.setNumber, { actualReps })} /></Field>
+              {exercise.loadMode !== 'bodyweight' && <Field label={setFieldLabel(exercise, index, result.setNumber, true)}><EditableNumberInput value={result.actualWeight} inputMode="decimal" onChange={(actualWeight) => onResultChange(result.setNumber, { actualWeight })} /></Field>}
             </Box>
           </Card>
         ))}

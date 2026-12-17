@@ -50,20 +50,53 @@ extension AppStore {
             data.sessions.removeAll { $0.id == session.id }; data.results.removeAll { $0.session_id == session.id }
         }
         data.assignments.removeAll { $0.id == assignment.id }
+        cacheActiveWorkouts()
         if !isDemo { try await loadData() }
     }
+    func canRequestReschedule(_ original: Assignment) -> Bool {
+        guard profile?.role == .student, let current = data.assignments.first(where: { $0.id == original.id }) else { return false }
+        return current.revision == original.revision && current.relationship_id == original.relationship_id &&
+            current.scheduled_for == original.scheduled_for && current.scheduled_time == original.scheduled_time &&
+            current.reschedule_requested_at == nil && current.format == .inPerson && current.status == "assigned" &&
+            data.session(for: current.id) == nil
+    }
+    func rescheduleZone(_ assignment: Assignment) -> TimeZone {
+        if isDemo { return .current }
+        let zone = assignment.timezone ?? data.relationships.first { $0.id == assignment.relationship_id }?.timezone
+        return zone.flatMap(TimeZone.init(identifier:)) ?? .gmt
+    }
     func requestReschedule(_ assignment: Assignment, date: Date, time: String) async throws {
-        guard assignment.reschedule_requested_at == nil, assignment.format == .inPerson, assignment.status == "assigned", assignment.scheduled_for >= ReppyDate.day(), data.session(for: assignment.id) == nil else { throw APIError.message("Перенос для этой тренировки недоступен. Свяжись с тренером.") }
-        guard ReppyDate.day(date) >= ReppyDate.day() else { throw APIError.message("Выбери сегодняшнюю или будущую дату.") }
-        guard ReppyDate.day(date) != assignment.scheduled_for || time != String((assignment.scheduled_time ?? "").prefix(5)) else { throw APIError.message("Измени дату или время.") }
+        guard canRequestReschedule(assignment) else { throw APIError.conflict }
+        let day = ReppyDate.day(date)
+        guard day + " " + time >= ReppyDate.format(Date(), pattern: "yyyy-MM-dd HH:mm", zone: rescheduleZone(assignment)) else {
+            throw APIError.message("Выбери дату и время, которые ещё не прошли.")
+        }
+        guard day != assignment.scheduled_for || time != String((assignment.scheduled_time ?? "").prefix(5)) else { throw APIError.message("Измени дату или время.") }
         if isDemo {
-            guard let index = data.assignments.firstIndex(where: { $0.id == assignment.id }) else { return }
-            data.assignments[index].reschedule_scheduled_for = ReppyDate.day(date)
+            guard let index = data.assignments.firstIndex(where: { $0.id == assignment.id }) else { throw APIError.conflict }
+            data.assignments[index].reschedule_scheduled_for = day
             data.assignments[index].reschedule_scheduled_time = time
+            data.assignments[index].revision += 1
             data.assignments[index].reschedule_requested_at = ReppyDate.timestamp(); return
         }
-        guard let api else { throw APIError.signedOut }
-        let row: Assignment = try await api.rpc("request_assignment_reschedule", ["p_assignment_id": assignment.id, "p_scheduled_for": ReppyDate.day(date), "p_scheduled_time": time])
+        let account = accountKey
+        guard let api, api.session?.user.id == account else { throw APIError.signedOut }
+        let row: Assignment
+        do {
+            row = try await api.rpc("request_assignment_reschedule", ["p_assignment_id": assignment.id,
+                "p_scheduled_for": day, "p_scheduled_time": time, "p_expected_revision": assignment.revision])
+        } catch APIError.conflict {
+            // A retry after a lost response may find our exact proposal already pending.
+            guard account == accountKey else { throw APIError.signedOut }
+            let rows: [Assignment] = try await api.rows("assignments", query: ["id": "eq.\(assignment.id)"])
+            guard let remote = rows.first else { throw APIError.conflict }
+            row = remote
+        }
+        guard account == accountKey, api.session?.user.id == account else { throw APIError.signedOut }
+        guard row.id == assignment.id, row.relationship_id == assignment.relationship_id, row.revision == assignment.revision + 1,
+              row.scheduled_for == assignment.scheduled_for, row.scheduled_time == assignment.scheduled_time,
+              row.status == "assigned", row.format == .inPerson, row.reschedule_requested_at != nil,
+              row.reschedule_scheduled_for == day, String((row.reschedule_scheduled_time ?? "").prefix(5)) == time else { throw APIError.conflict }
         data.assignments.removeAll { $0.id == row.id }; data.assignments.append(row)
     }
     func decideReschedule(_ assignment: Assignment, accept: Bool) async throws {
@@ -77,17 +110,26 @@ extension AppStore {
         data.assignments.removeAll { $0.id == changed.id }; data.assignments.append(changed)
     }
     func startSession(_ assignment: Assignment) async throws -> String {
+        let account = accountKey
+        guard isDemo || (api?.session?.user.id == account && profile != nil) else { throw APIError.signedOut }
         if let message = ReppyValidation.workout(assignment.workout_snapshot) { throw APIError.message(message) }
         if let existing = data.session(for: assignment.id), !existing.workout_snapshot.exercises.isEmpty {
             if isDemo { return existing.id }
             let latest: WorkoutSession
             let results: [SetResult]
             if networkAvailable, let api {
-                (latest, results) = try await AppSnapshotLoader(api: api).workout(id: existing.id, allowMissingSets: true)
+                do {
+                    (latest, results) = try await AppSnapshotLoader(api: api).workout(id: existing.id, allowMissingSets: true)
+                } catch where OfflineWorkouts.canRecover(from: error) {
+                    latest = existing
+                    results = data.sessionResults(existing.id)
+                }
             } else {
                 latest = existing
                 results = data.sessionResults(existing.id)
             }
+            guard accountKey == account, api?.session?.user.id == account else { throw APIError.signedOut }
+            guard latest.assignment_id == assignment.id else { throw APIError.invalidResponse }
             if latest.completed_at != nil || WorkoutExecution.validate(sessionID: latest.id, workout: latest.workout_snapshot, results: results) {
                 installWorkout(latest, results: results)
                 return latest.id
@@ -107,13 +149,16 @@ extension AppStore {
         } else {
             guard let api else { throw APIError.signedOut }
             session = try await api.rpc("start_workout_session_with_id", ["p_assignment_id": assignment.id, "p_session_id": id])
+            guard accountKey == account, api.session?.user.id == account else { throw APIError.signedOut }
         }
         let results: [SetResult]
         if isDemo { results = WorkoutExecution.initialResults(sessionID: session.id, workout: session.workout_snapshot) }
         else {
             guard let api else { throw APIError.signedOut }
             (session, results) = try await AppSnapshotLoader(api: api).workout(id: session.id, started: session)
+            guard accountKey == account, api.session?.user.id == account else { throw APIError.signedOut }
         }
+        guard session.assignment_id == assignment.id else { throw APIError.invalidResponse }
         installWorkout(session, results: results)
         try DraftStorage.remove(account: accountKey, key: key)
         return session.id
@@ -123,27 +168,33 @@ extension AppStore {
         next.sessions.removeAll { $0.id == session.id }; next.sessions.append(session)
         next.results.removeAll { $0.session_id == session.id }; next.results += results
         data = next
+        cacheActiveWorkouts()
     }
     func saveProgress(_ session: WorkoutSession, workout: Workout, results: [SetResult], baseResults: [SetResult]? = nil) async throws {
         guard session.completed_at == nil || isTrainer else { throw APIError.message("Завершённая тренировка доступна только для просмотра.") }
         if let message = ReppyValidation.workout(workout) { throw APIError.message(message) }
         guard WorkoutExecution.validate(sessionID: session.id, workout: workout, results: results) else { throw APIError.message("Проверь фактические значения подходов.") }
         var saved = session; saved.workout_snapshot = workout
+        var persistedWorkout = workout
         var persistedResults = results
-        if !isDemo, let api {
+        if !isDemo {
+            let account = accountKey
+            guard let api, api.session?.user.id == account else { throw APIError.signedOut }
             let payload: [[String: Any]] = results.map { ["exerciseInstanceId": $0.exercise_instance_id, "setNumber": $0.set_number,
                 "actualReps": $0.actual_reps, "actualWeight": $0.actual_weight, "completed": $0.completed] }
             do {
                 saved = try await api.rpc("save_session_progress", ["p_session_id": session.id, "p_expected_revision": session.revision,
                     "p_workout_snapshot": try jsonObject(workout), "p_results": payload])
             } catch APIError.conflict {
+                guard accountKey == account, api.session?.user.id == account else { throw APIError.signedOut }
                 let (remote, stored) = try await AppSnapshotLoader(api: api).workout(id: session.id)
+                guard accountKey == account, api.session?.user.id == account else { throw APIError.signedOut }
                 let matchesSubmitted = remote.workout_snapshot == workout && stored.sorted(by: { $0.id < $1.id }) == results.sorted(by: { $0.id < $1.id })
                 // A history correction whose acknowledgement was lost can be
                 // accepted only when the same completed session already has
                 // exactly the submitted snapshot. Never merge divergent history
                 // or let an active editor overwrite a newly completed session.
-                guard remote.completed_at == session.completed_at,
+                guard remote.assignment_id == session.assignment_id, remote.completed_at == session.completed_at,
                       remote.completed_at == nil || matchesSubmitted else { throw APIError.conflict }
                 if matchesSubmitted {
                     saved = remote
@@ -161,12 +212,17 @@ extension AppStore {
                         saved = try await api.rpc("save_session_progress", ["p_session_id": session.id, "p_expected_revision": remote.revision,
                             "p_workout_snapshot": try jsonObject(merged.workout), "p_results": mergedPayload])
                     }
+                    persistedWorkout = merged.workout
                     persistedResults = merged.results
                 }
             }
+            guard accountKey == account, api.session?.user.id == account else { throw APIError.signedOut }
+            guard saved.id == session.id, saved.assignment_id == session.assignment_id, saved.revision > session.revision,
+                  saved.completed_at == session.completed_at, saved.workout_snapshot == persistedWorkout,
+                  WorkoutExecution.validate(sessionID: saved.id, workout: saved.workout_snapshot, results: persistedResults)
+            else { throw APIError.invalidResponse }
         } else { saved.revision += 1 }
-        data.sessions.removeAll { $0.id == session.id }; data.sessions.append(saved)
-        data.results.removeAll { $0.session_id == session.id }; data.results += persistedResults
+        installWorkout(saved, results: persistedResults)
     }
     func completeSession(_ session: WorkoutSession, charge: Bool) async throws {
         if session.completed_at != nil { return }
@@ -183,6 +239,7 @@ extension AppStore {
         }
         data.sessions.removeAll { $0.id == saved.id }; data.sessions.append(saved)
         if let index = data.assignments.firstIndex(where: { $0.id == session.assignment_id }) { data.assignments[index].status = "completed" }
+        cacheActiveWorkouts()
         if !isDemo { try await loadData() }
     }
     func setSessionCharge(_ session: WorkoutSession, charged: Bool) async throws {
@@ -245,7 +302,8 @@ extension AppStore {
         let invitation: Invitation
         if let existing { invitation = try await api.rpc("create_student_invitation", ["p_relationship_id": existing.id]) }
         else { invitation = try await api.rpc("create_student_with_invitation", ["p_name": name.trimmingCharacters(in: .whitespacesAndNewlines), "p_color": "orange", "p_timezone": TimeZone.current.identifier]) }
-        try await loadData()
+        // A refresh failure must not discard the link or repeat student creation.
+        do { try await loadData() } catch { present(error); requestRefresh() }
         return StudentInvitationLink(link: InvitationToken.webLink(for: invitation.token), expiresAt: ReppyDate.parse(invitation.expiresAt))
     }
     func deletePendingStudent(_ studentID: String) async throws {
@@ -300,7 +358,7 @@ extension AppStore {
     }
     func saveDefinition(_ definition: ExerciseDefinition, isNew: Bool) async throws {
         try requireTrainer()
-        if let error = ReppyValidation.definition(definition, definitions: data.definitions) { throw APIError.message(error) }
+        if let error = ReppyValidation.definition(definition, definitions: data.selectableDefinitions) { throw APIError.message(error) }
         if !isDemo, let api {
             let values: [String: Any] = ["name": definition.name.trimmingCharacters(in: .whitespacesAndNewlines), "primary_muscle": definition.muscle_groups.first ?? "Другое",
                 "muscle_groups": definition.muscle_groups, "equipment": definition.equipment, "load_mode": definition.load_mode.rawValue, "measure_type": definition.measure_type.rawValue]

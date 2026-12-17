@@ -5,3 +5,5 @@ SUPABASE_PUBLISHABLE_KEY = YOUR_PUBLIC_PUBLISHABLE_KEY
 // Optional for a physical iPhone. Simulator builds need no team.
 // DEVELOPMENT_TEAM = ABCDE12345
 // PRODUCT_BUNDLE_IDENTIFIER = app.reppy.ios
+// For debug builds signed with an Associated Domains provisioning profile:
+// CODE_SIGN_ENTITLEMENTS[config=Debug] = REPPY/Resources/REPPY.entitlements

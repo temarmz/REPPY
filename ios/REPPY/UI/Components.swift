@@ -46,12 +46,7 @@ struct ReppyPage<Content: View>: View {
                         }.accessibilityLabel("Профиль")
                     }
                 }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Скрыть клавиатуру", systemImage: "keyboard.chevron.compact.down") {
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    }.accessibilityIdentifier("dismiss-keyboard")
-                }
+                ReppyKeyboardToolbar()
             }
             .confirmationDialog("Удалить нечитабельный локальный черновик? Сохранённые на сервере данные останутся доступны.", isPresented: $discardDraft, titleVisibility: .visible) {
                 Button("Удалить черновик", role: .destructive) { store.discardFailedDraft() }
@@ -59,7 +54,7 @@ struct ReppyPage<Content: View>: View {
             }
     }
     @ViewBuilder private var pageContent: some View {
-        if !store.networkAvailable && !store.isDemo { ReppyStatus(message: "Нет сети. Несохранённый прогресс останется в черновике на этом iPhone.") }
+        if !store.workoutNetworkAvailable { ReppyStatus(message: "Нет сети. Несохранённый прогресс останется в черновике на этом iPhone.") }
         if let error = store.error, store.conflict || store.failedDraft != nil {
             ReppyStatus(message: error, error: true, actionTitle: store.failedDraft != nil ? "Отбросить нечитабельный черновик" : store.conflict ? "Загрузить актуальные данные" : "Закрыть сообщение") {
                 if store.failedDraft != nil { discardDraft = true }
@@ -264,6 +259,7 @@ struct ReppyNumericField: View {
     var title: String
     @Binding var value: Double
     var integer = false
+    var exerciseName: String? = nil
     @State private var text = ""
     @FocusState private var focused: Bool
     @ScaledMetric(relativeTo: .body) private var size = ReppyMetrics.setNumberFont
@@ -282,10 +278,15 @@ struct ReppyNumericField: View {
             if let parsed = parse(input), parsed != value { value = parsed }
         }), prompt: Text("0").foregroundStyle(ReppyTheme.placeholder))
             .font(.system(size: size, weight: .medium)).monospacedDigit().multilineTextAlignment(.center)
-            .keyboardType(integer ? .numberPad : .decimalPad).focused($focused).accessibilityLabel(title)
+            .keyboardType(integer ? .numberPad : .decimalPad).focused($focused)
+            .accessibilityIdentifier(title)
+            .accessibilityLabel(exerciseName.map { title + ", " + $0 } ?? title)
             .accessibilityHint(parse(text) == nil ? "Проверь число." : integer ? "Введи целое число." : "Можно вводить дробное число с запятой.")
             .padding(.horizontal, ReppyMetrics.space6).frame(minWidth: ReppyMetrics.small, minHeight: ReppyMetrics.small)
-            .background(ReppyTheme.field, in: RoundedRectangle(cornerRadius: ReppyMetrics.radius))
+            .background {
+                RoundedRectangle(cornerRadius: ReppyMetrics.radius).fill(ReppyTheme.field)
+                    .contentShape(Rectangle()).onTapGesture { focused = true }
+            }
             .overlay(RoundedRectangle(cornerRadius: ReppyMetrics.radius).stroke(parse(text) == nil ? ReppyTheme.error : focused ? ReppyTheme.lime : ReppyTheme.outline, lineWidth: focused ? ReppyMetrics.focusWidth : 1))
             .workoutScrollTarget(scrollID)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
@@ -348,16 +349,33 @@ struct ReppyDateField: View {
     }
 }
 struct ReppyPicker<T: Hashable, Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     var title: String
     @Binding var selection: T
     var compact = false
+    var selectedTitle: String? = nil
     @ViewBuilder var content: () -> Content
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ReppyMetrics.space8) {
             Text(title).font(.subheadline).foregroundStyle(ReppyTheme.secondary)
-            Picker(title, selection: $selection, content: content).pickerStyle(.menu).labelsHidden()
-                .frame(maxWidth: .infinity, alignment: .leading).reppyField(compact: compact).tint(ReppyTheme.text)
-                .accessibilityLabel(title).accessibilityIdentifier(title)
+            if typeSize.isAccessibilitySize, let selectedTitle {
+                // The native menu picker clips a wrapped label to one line on
+                // iOS 26. Let SwiftUI measure the label and keep native options.
+                Menu {
+                    Picker(title, selection: $selection, content: content).pickerStyle(.inline).labelsHidden()
+                } label: {
+                    HStack {
+                        Text(selectedTitle).fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption)
+                    }.foregroundStyle(ReppyTheme.text).reppyField(compact: compact)
+                }
+                .accessibilityLabel(title).accessibilityValue(selectedTitle).accessibilityIdentifier(title)
+            } else {
+                Picker(title, selection: $selection, content: content).pickerStyle(.menu).labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading).reppyField(compact: compact).tint(ReppyTheme.text)
+                    .accessibilityLabel(title).accessibilityIdentifier(title)
+            }
         }
     }
 }
@@ -458,6 +476,17 @@ struct ReppyToolbarIcon: View {
 }
 
 // Native scroll/keyboard behavior; the auth screen has no marketing sections.
+struct ReppyKeyboardToolbar: ToolbarContent {
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .keyboard) {
+            Spacer()
+            Button("Скрыть клавиатуру", systemImage: "keyboard.chevron.compact.down") {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }.accessibilityIdentifier("dismiss-keyboard")
+        }
+    }
+}
+
 struct ReppyAuthPage<Content: View>: View {
     @ViewBuilder var content: () -> Content
     var body: some View {
@@ -470,14 +499,16 @@ struct ReppyAuthPage<Content: View>: View {
                     .frame(minHeight: geometry.size.height, alignment: .center)
             }.onAppear { ActivityLog.record("screen.signin") }.scrollDismissesKeyboard(.interactively)
         }.background(ReppyTheme.background.ignoresSafeArea())
+        .toolbar { ReppyKeyboardToolbar() }
     }
 }
 
 struct ReppyAuthIntro: View {
+    var title = "Вход"
     var body: some View {
         ReppyStack {
             ReppyBrand()
-            ReppyTitle(text: "Войти в REPPY", subtitle: "Твои тренировки и прогресс.")
+            ReppyTitle(text: title)
         }
     }
 }
@@ -538,7 +569,7 @@ struct ReppyFormActions: ViewModifier {
                 if allowsKeepDraft { Button("Сохранить черновик и выйти") { dismiss() } }
                 Button("Удалить изменения", role: .destructive, action: discard)
                 Button("Продолжить редактирование", role: .cancel) {}
-            } message: { Text("Черновик хранится на этом iPhone. Сохранённые данные изменятся только после сохранения формы.") }
+            } message: { Text(allowsKeepDraft ? "Черновик хранится на этом iPhone. Сохранённые данные изменятся только после сохранения формы." : "При выходе изменения не сохранятся.") }
     }
 }
 extension View {

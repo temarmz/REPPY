@@ -10,7 +10,7 @@ import { useState } from 'react';
 import { dateKey, type Workout, type SetResult } from './reppy-data';
 import { AppErrorScreen, AppStatusBanner } from './ui/app-status';
 import WorkoutScheduleFields from './ui/workout-schedule-fields';
-import { SegmentedControl, ActionButton, TextField, Input, Select, Textarea, Switch, IconButton, FormError } from './ui/controls';
+import { SegmentedControl, ActionButton, OneTimeCodeField, TextField, Input, Select, Textarea, Switch, IconButton, FormError } from './ui/controls';
 import ConfirmationModal from './ui/confirmation-modal';
 import PageHeader from './route-page-header';
 import ReadOnlyExerciseList from './ui/read-only-exercise-list';
@@ -34,6 +34,7 @@ export default function DesignKitScreen() {
   const [scheduledFor, setScheduledFor] = useState(dateKey());
   const [scheduledTime, setScheduledTime] = useState('18:00');
   const [toggleActive, setToggleActive] = useState(true);
+  const [sampleCode, setSampleCode] = useState('');
   const [orderOpen, setOrderOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [instructionOpen, setInstructionOpen] = useState(false);
@@ -108,6 +109,7 @@ export default function DesignKitScreen() {
         <SegmentedControl label="Пример разделов" value={toggleActive ? 'data' : 'progress'} onChange={(value) => setToggleActive(value === 'data')} options={[{ value: 'data', label: 'Данные' }, { value: 'progress', label: 'Прогресс' }]} />
         <SectionHeading title={<>Поля</>}  titleId="kit-fields-title"><Inline>Общие размеры</Inline></SectionHeading>
         <TextField id="kit-name" label="Название тренировки" defaultValue="Грудь и плечи" />
+        <OneTimeCodeField id="kit-code" label="Код из письма" value={sampleCode} onCode={setSampleCode} />
         <WorkoutScheduleFields scheduledFor={scheduledFor} scheduledTime={scheduledTime} onDateChange={setScheduledFor} onTimeChange={setScheduledTime} />
         <Field label={<>Комментарий</>} className="design-kit-textarea-field"><Textarea defaultValue="Держи лопатки сведёнными" /></Field>
         <Box className="athlete-form design-kit-field-grid">

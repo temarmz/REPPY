@@ -4,10 +4,13 @@ import Foundation
 @MainActor struct AppSnapshotLoader {
     let api: SupabaseAPI
 
-    func profile() async throws -> Profile {
+    func optionalProfile() async throws -> Profile? {
         guard let id = api.session?.user.id else { throw APIError.signedOut }
         let rows: [Profile] = try await api.rows("profiles", query: ["id": "eq.\(id)"])
-        guard let profile = rows.first else { throw APIError.message("Профиль аккаунта не найден.") }
+        return rows.first
+    }
+    func profile() async throws -> Profile {
+        guard let profile = try await optionalProfile() else { throw APIError.message("Профиль аккаунта не найден.") }
         return profile
     }
 

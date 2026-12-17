@@ -1,0 +1,10 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["ET76457F38.app.reppy.ios"],
+        "components": [{ "/": "/", "#": "/invite/*" }]
+      }
+    ]
+  }
+}

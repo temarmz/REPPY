@@ -125,6 +125,15 @@ export function TextField({
   </>;
 }
 
+export function OneTimeCodeField({ digits = 6, onCode, ...props }: Omit<ComponentProps<typeof TextField>, 'onChange'> & {
+  digits?: 6 | 8;
+  onCode: (code: string) => void;
+}) {
+  // Strip spaces before limiting length so that pasting “012 345” keeps the last digit.
+  return <TextField {...props} inputMode="numeric" autoComplete="one-time-code"
+    onChange={event => onCode(event.target.value.replace(/\D/g, '').slice(0, digits))} />;
+}
+
 export function FormError({ children }: { children: ReactNode }) {
   return <Paragraph className="form-error" role="alert">{children}</Paragraph>;
 }

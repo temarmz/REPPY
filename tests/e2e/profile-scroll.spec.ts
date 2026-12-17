@@ -10,7 +10,7 @@ test('редактирование личного профиля использ�
     await profileAction(page, 'Переключиться в роль ученика');
     await page.goto('/#/student/profile');
     await page.getByRole('button', { name: 'Редактировать', exact: true }).click();
-    const phone = page.getByLabel('Мобильный телефон');
+    const phone = page.getByLabel('Контактный телефон');
     await phone.focus();
     await expect(phone).toBeFocused();
     await expect(page.locator('.app-shell')).toHaveCSS('position', 'fixed');

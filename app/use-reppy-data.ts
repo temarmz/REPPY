@@ -103,6 +103,10 @@ export function useReppyData(
         setLoadedLifetime(lifetime);
         setPersistenceError(null);
         setPersistencePhase('idle');
+        for (const draft of repository.workoutRecovery?.pending ?? []) {
+          queue?.enqueue({ type: 'session.progress', sessionId: draft.id,
+            workoutSnapshot: draft.workoutSnapshot, results: draft.results }, nextData);
+        }
       })
       .catch((reason: unknown) => {
         if (cancelled) return;
@@ -124,7 +128,7 @@ export function useReppyData(
     let cancelled = false;
     let refreshTimer: number | undefined;
 
-    const unsubscribe = repository.subscribe(() => {
+    const refresh = () => {
       const sequence = ++refreshSequenceRef.current;
       const expectedSaveVersion = saveVersionRef.current;
       if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
@@ -149,10 +153,13 @@ export function useReppyData(
             // another database event arrives instead of replacing it with partial data.
           });
       }, 350);
-    });
+    };
+    const unsubscribe = repository.subscribe(refresh);
+    window.addEventListener('online', refresh);
 
     return () => {
       cancelled = true;
+      window.removeEventListener('online', refresh);
       refreshSequenceRef.current += 1;
       if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
       unsubscribe();
@@ -268,6 +275,11 @@ export function useReppyData(
     // even when the same repository object has since been opened again.
     if (!loadedLifetime || loadedLifetime !== repositoryLifetimeRef.current || loadedLifetime.repository !== repository) return;
     const nextData = applyReppyCommand(dataRef.current, command);
+    if (command.type === 'session.progress') {
+      const session = nextData.sessions.find(s => s.id === command.sessionId);
+      if (session) repository.workoutRecovery?.stage(session, dataRef.current);
+    }
+    if (!repository.execute && nextData !== dataRef.current) setPersistencePhase('saving');
     dataRef.current = nextData;
     setData(nextData);
     if (!repository.execute) return;
@@ -287,10 +299,11 @@ export function useReppyData(
   const reloadCurrentData = useCallback(() => {
     pendingDrafts.current.clear();
     remoteQueueRef.current?.discard();
+    repository.workoutRecovery?.discard();
     setPersistenceError(null);
     setPersistencePhase('loading');
     setReloadAttempt((current) => current + 1);
-  }, []);
+  }, [repository]);
 
   const createStudentInvitation = useCallback(async (name: string, studentId?: string) => {
     if (!repository.createStudentInvitation) throw new Error('Приглашения доступны только в аккаунте тренера.');

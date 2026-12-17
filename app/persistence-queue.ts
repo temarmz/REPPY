@@ -52,7 +52,7 @@ export function createPersistenceQueue(repository: ReppyRepository, notify: (pha
         for (;;) {
           const started = performance.now();
           try {
-            await repository.execute!(entry.command, entry.state);
+            await repository.execute!(entry.command, entry.state, { accept: () => !stopped && !discardActive });
             recordPersistence(entry.command.type, 'success', entry.createdAt, undefined, entry.operationId);
             if (pending[0] === entry) pending.shift();
             break;

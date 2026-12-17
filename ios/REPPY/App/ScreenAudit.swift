@@ -1,6 +1,26 @@
 #if DEBUG
 import SwiftUI
 
+extension AppStore {
+    func prepareOfflineAudit(key: String) async throws {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard isDemo, arguments.contains("--audit-namespace"), var profile else { throw APIError.invalidResponse }
+        if arguments.contains("--audit-seed-workout") {
+            guard let assignment = data.assignments.first(where: { $0.id == "assignment-artem-push-today" }) else { throw APIError.invalidResponse }
+            _ = try await startSession(assignment)
+            profile.id = accountKey
+            try DraftStorage.save(OfflineWorkouts(profile: profile, source: data), account: accountKey, key: key)
+        }
+        networkAvailable = false
+        if arguments.contains("--audit-reconnect") {
+            Task {
+                try? await Task.sleep(for: .seconds(6))
+                networkAvailable = true
+            }
+        }
+    }
+}
+
 // Deterministic, demo-only entry points for visual acceptance on Simulator.
 // Release builds do not contain the audit host or its launch arguments.
 struct ScreenAuditHost: View {
@@ -34,6 +54,7 @@ struct ScreenAuditHost: View {
             if store.isTrainer { NavigationStack { StudentsScreen() }.tabItem { Label("Ученики", systemImage: "person.2") }.tag(AppTab.clients) }
             NavigationStack { NotesScreen() }.tabItem { Label("Заметки", systemImage: "note.text") }.tag(AppTab.notes)
         }
+        .tint(AppTab.tint)
         .environmentObject(notes)
         .sheet(isPresented: $modal) { NavigationStack { destination } }
         .task {
@@ -74,6 +95,13 @@ struct ScreenAuditHost: View {
                 }
             }
             if route == "empty-library" { store.data.definitions = [] }
+            if ProcessInfo.processInfo.arguments.contains("--audit-catalog-collision") {
+                let system = ExerciseDefinition(id: "system", name: "Пуловер", primary_muscle: "Спина", muscle_groups: ["Спина"],
+                                                equipment: "Гантель", measure_type: .reps, load_mode: .external)
+                var personal = system
+                personal.id = "personal"; personal.owner_id = store.profile?.id; personal.equipment = "Блок"
+                store.data.definitions = [system, personal]
+            }
             if route == "empty-history" { store.data.assignments = [] }
             if route == "empty-progress" { store.data.sessions = []; store.data.results = [] }
             if route == "notes-conflict" {
@@ -165,6 +193,76 @@ private struct NumericSyncAuditScreen: View {
             guard !Task.isCancelled else { return }
             value = 20
         }
+    }
+}
+// The simulator can complete an OTP flow without network requests or access to a real Keychain.
+final class EmailAudit: SessionVault {
+    static let configuration = AppConfiguration(url: URL(string: "https://audit.reppy.invalid")!, key: "sb_publishable_audit")
+    private let id: String
+    private let originalUser: [String: String]
+    private var session: AuthSession?
+    private var role: String?
+    private var linked = false
+    private var interruptEmail = ProcessInfo.processInfo.arguments.contains("--audit-email-dns")
+    private var interruptPreview = ProcessInfo.processInfo.arguments.contains("--audit-preview-connection")
+    private var interruptVerification = ProcessInfo.processInfo.arguments.contains("--audit-verify-service")
+
+    init() {
+        let args = ProcessInfo.processInfo.arguments
+        let student = args.contains("--audit-legacy-student")
+        let namespace = args.firstIndex(of: "--audit-namespace").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+        id = namespace ?? "email-audit"
+        if args.contains("--audit-unconfirmed-email") {
+            originalUser = ["id": id, "email": "test@example.com"]
+        } else if student {
+            originalUser = ["id": id]
+        } else {
+            originalUser = ["id": id, "email": "legacy@users.reppy.invalid", "email_confirmed_at": "today"]
+        }
+        if args.contains("--audit-legacy-email") {
+            role = student ? "student" : "trainer"
+            session = AuthSession(access_token: "audit", refresh_token: "audit",
+                                  user: .init(id: id, email: originalUser["email"], email_confirmed_at: originalUser["email_confirmed_at"]))
+        } else { linked = true }
+    }
+
+    func read() throws -> AuthSession? { session }
+    func save(_ value: AuthSession?) throws { session = value }
+
+    func reply(_ path: String, body: [String: Any]?) throws -> Data {
+        let email = "test@example.com"
+        let user = ["id": id, "email": email, "email_confirmed_at": "today"]
+        let result: Any
+        switch path {
+        case "auth/v1/otp":
+            if interruptEmail { interruptEmail = false; throw URLError(.cannotFindHost) }
+            if body?["create_user"] as? Bool == false { role = "trainer" }
+            result = [:] as [String: String]
+        case "auth/v1/verify", "auth/v1/token":
+            if interruptVerification { interruptVerification = false; throw EmailAuthError.service }
+            guard path == "auth/v1/token" || body?["token"] as? String == "123456" else { throw EmailAuthError.invalidCode }
+            result = ["access_token": "audit", "refresh_token": "audit", "user": user] as [String: Any]
+        case "auth/v1/user":
+            result = linked ? user : originalUser
+        case "functions/v1/link-email":
+            if let code = body?["code"] as? String, code != "123456" { throw EmailAuthError.invalidCode }
+            linked = body?["code"] as? String == "123456"
+            result = ["status": linked ? "linked" : "sent"]
+        case "rest/v1/rpc/get_student_invitation_preview":
+            if ProcessInfo.processInfo.arguments.contains("--audit-preview-dns") { throw URLError(.dnsLookupFailed) }
+            if interruptPreview { interruptPreview = false; throw URLError(.networkConnectionLost) }
+            result = ["studentName": "Анна Петрова", "trainerName": "Алексей Смирнов",
+                      "expiresAt": ReppyDate.timestamp(Date().addingTimeInterval(48 * 3600))]
+        case "rest/v1/rpc/register_email_trainer", "rest/v1/rpc/accept_student_invitation":
+            role = path.hasSuffix("trainer") ? "trainer" : "student"
+            result = [:] as [String: String]
+        case "rest/v1/rpc/create_student_with_invitation":
+            result = ["token": String(repeating: "a", count: 64), "expiresAt": ReppyDate.timestamp(Date().addingTimeInterval(48 * 3600))]
+        case "rest/v1/profiles":
+            result = role.map { [["id": id, "role": $0, "display_name": "Анна Петрова"]] } ?? []
+        default: result = [] as [String]
+        }
+        return try JSONSerialization.data(withJSONObject: result)
     }
 }
 #endif

@@ -39,10 +39,10 @@ if (missing.length) {
   throw new Error(`Не удалось получить ${missing.join(', ')} из локального Supabase.`);
 }
 
-if (hasExplicitEnvironment && !isLocalSupabaseUrl(environment.SUPABASE_URL)) {
+if (!isLocalSupabaseUrl(environment.SUPABASE_URL)) {
   const expectedUrl = environment.REPPY_PREVIEW_SUPABASE_URL?.replace(/\/$/, '');
   const actualUrl = environment.SUPABASE_URL.replace(/\/$/, '');
-  if (environment.REPPY_INTEGRATION_TARGET !== 'preview' || !expectedUrl || actualUrl !== expectedUrl) {
+  if (environment.REPPY_INTEGRATION_TARGET !== 'preview' || actualUrl !== 'https://nueevatykajichtakdnc.supabase.co' || actualUrl !== expectedUrl) {
     throw new Error([
       'Hosted integration tests are disabled for this project.',
       'To run them against the isolated preview project, set REPPY_INTEGRATION_TARGET=preview',
@@ -52,7 +52,12 @@ if (hasExplicitEnvironment && !isLocalSupabaseUrl(environment.SUPABASE_URL)) {
   }
 }
 
-const result = spawnSync(process.execPath, ['--experimental-strip-types', '--test', 'tests/integration/two-account-auth.test.mjs'], {
+const tests = ['tests/integration/two-account-auth.test.mjs'];
+// Only the stack managed by this checkout has a local Mailpit inbox.
+if (!hasExplicitEnvironment && isLocalSupabaseUrl(environment.SUPABASE_URL)) {
+  tests.push('tests/integration/email-otp.test.mjs');
+}
+const result = spawnSync(process.execPath, ['--experimental-strip-types', '--test', ...tests], {
   env: environment,
   stdio: 'inherit',
 });

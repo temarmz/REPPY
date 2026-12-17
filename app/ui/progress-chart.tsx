@@ -1,7 +1,7 @@
 import { Box, Small, Inline, Section, Paragraph, Svg, SvgGroup, SvgLine, SvgText, SvgPolyline, SvgCircle, Subheading } from './elements';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { WorkoutExercise } from '../reppy-data';
-import { bestProgressSet, progressMetric, progressNumber, progressSetLabel, type ProgressEntry } from '../exercise-progress';
+import { bestProgressSet, progressMetric, progressNumber, progressSetLabel, progressTimeline, type ProgressEntry } from '../exercise-progress';
 import Icon from './icon';
 import { exerciseMetadata, repetitionWord } from '../workout-display';
 import { ActionButton, Button } from './controls';
@@ -49,21 +49,13 @@ export default function ProgressChart({ entries, exercise, go, sessionHref = (se
     observer.observe(svg);
     return () => observer.disconnect();
   }, []);
-  const chronological = [...entries].reverse();
-  const monthly = entries.length > 60 || chronological.at(-1)!.timestamp - chronological[0].timestamp > 180 * 86400000;
-  const months = new Map<number, ProgressEntry>();
-  if (monthly) for (const entry of chronological) {
-    const date = new Date(entry.timestamp);
-    months.set(new Date(date.getFullYear(), date.getMonth(), 1).getTime(), entry);
-  }
-  const ordered = monthly ? [...months.values()] : chronological;
+  const { ordered, monthly, plotTimes } = progressTimeline(entries);
   const visibleEntries = [...ordered].reverse();
   const showReps = exercise.loadMode === 'external' && exercise.measureType === 'reps';
   const [selectedId, setSelectedId] = useState(entries[0].session.id);
   const selected = visibleEntries.find((entry) => entry.session.id === selectedId) ?? visibleEntries[0];
   const selectedIndex = visibleEntries.indexOf(selected);
   const primaryUnit = showReps ? 'weight' : exercise.measureType;
-  const plotTimes = monthly ? [...months.keys()] : ordered.map((entry) => entry.timestamp);
   const minTime = plotTimes[0];
   const maxTime = plotTimes[plotTimes.length - 1];
   const left = 45;
@@ -136,7 +128,7 @@ export default function ProgressChart({ entries, exercise, go, sessionHref = (se
           <SvgCircle className="progress-point-hitarea" cx={x} cy={y} r={pointHitRadius} fill="transparent" />
           {visibleMarkers.has(index) && <SvgCircle className="progress-point-marker" cx={x} cy={y} r={radius(index)} fill="currentColor" />}
         </SvgGroup>)}
-        <SvgText x={left} y={bottom + 27}>{dateLabel(ordered[0])}</SvgText>
+        <SvgText x={ordered.length === 1 ? timeline[0].x : left} y={bottom + 27} textAnchor={ordered.length === 1 ? 'middle' : 'start'}>{dateLabel(ordered[0])}</SvgText>
         {ordered.length > 1 && <SvgText x={right} y={bottom + 27} textAnchor="end">{dateLabel(ordered[ordered.length - 1])}</SvgText>}
       </Svg>
     </Box>;

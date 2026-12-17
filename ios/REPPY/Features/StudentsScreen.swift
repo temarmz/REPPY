@@ -106,7 +106,7 @@ struct StudentFormScreen: View {
         ReppyPage(back: true, title: "Личные данные") {
             ReppyCard {
                 ReppyField(title: "Имя", text: $student.name)
-                ReppyField(title: "Телефон", text: Binding(get: { student.phone ?? "" }, set: { student.phone = $0 }), keyboard: .phonePad)
+                ReppyField(title: "Контактный телефон", text: Binding(get: { student.phone ?? "" }, set: { student.phone = $0 }), keyboard: .phonePad)
                 ReppyField(title: "Рост, см", text: $height, keyboard: .decimalPad)
                 ReppyField(title: "Вес, кг", text: $weight, keyboard: .decimalPad)
                 ReppyPicker(title: "Пол", selection: Binding(get: { student.gender ?? "not-specified" }, set: { student.gender = $0 })) {
@@ -149,15 +149,16 @@ struct InviteStudentScreen: View {
     private var draftKey: String { "invitation:" + (existing?.id ?? "new") }
     var body: some View {
         ReppyPage(back: true, title: invitation == nil ? "Пригласить ученика" : "Ссылка готова") {
-            ReppyCaption(text: "Новый участник команды")
             if let invitation {
                 ReppyInvitationReady(name: name, link: invitation.link, expiresAt: invitation.expiresAt, demo: store.isDemo) { dismiss() }
             } else {
               ReppyCard {
                 if existing == nil { ReppyField(title: "Имя ученика", text: $name) }
                 else { ReppyStudentContext(name: initialName) }
-                ReppyCaption(text: "Мы добавим ученика в список со статусом «Ожидает подключения».")
-                    ReppyButton(title: store.busy ? "Создаём…" : "Продолжить", icon: "arrow.right", kind: .primary, disabled: store.busy || !(2...120).contains(name.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count)) {
+                ReppyCaption(text: existing == nil
+                    ? "Ссылка действует 48 часов. До принятия приглашения ученик будет в списке со статусом «Ожидает подключения»."
+                    : "Новая ссылка действует 48 часов. Старая перестанет работать.")
+                    ReppyButton(title: store.busy ? "Создаём…" : "Создать ссылку", icon: "arrow.right", kind: .primary, disabled: store.busy || !(2...120).contains(name.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count)) {
                         Task { await store.run {
                             invitation = try await store.createInvitation(name: name, existing: existing)
                             try DraftStorage.remove(account: store.accountKey, key: draftKey)

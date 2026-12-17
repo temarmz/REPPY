@@ -3,53 +3,72 @@ import SwiftUI
 struct SignInScreen: View {
     @EnvironmentObject private var store: AppStore
     @State private var preview: InvitationPreview?
-    @State private var invitationError: String?
+    @State private var invitationError: InvitationFailure?
     @State private var invitationOpen = false
+    @State private var phoneOpen = false
     @State private var demoOpen = false
     @State private var invitationDraft = ""
+    @State private var registering = false
+    @State private var existing = false
+    @State private var alternatives = false
+    @State private var name = ""
+    @State private var enteringCode = false
     private struct InvitationPreview: Decodable { var studentName: String; var trainerName: String; var expiresAt: String }
+
+    private var invited: Bool { !store.invitation.isEmpty }
+    private var displayName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var intent: EmailIntent {
+        if let token = store.invitationToken { return .student(token: token, name: existing ? nil : displayName) }
+        return registering ? .trainer(name: displayName) : .login
+    }
+
     var body: some View {
         ReppyAuthPage {
-            ReppyAuthIntro()
             if let error = store.error { ReppyStatus(message: error, error: true) }
             if !store.networkAvailable { ReppyStatus(message: "Нет подключения к интернету. Подключись к сети, чтобы войти.") }
+            if invited && !store.isTrainer {
+                if let preview {
+                    ReppyAuthIntro(title: "Тебя приглашает " + preview.trainerName)
+                    if let expiry = ReppyDate.parse(preview.expiresAt) {
+                        ReppyCaption(text: "Приглашение действует до " + expiry.formatted(.dateTime.day().month(.wide).hour().minute().locale(Locale(identifier: "ru_RU"))))
+                    }
+                } else if let invitationError {
+                    ReppyStatus(message: invitationError.message, error: true, actionTitle: invitationError.canRetry ? "Проверить ещё раз" : nil) {
+                        Task { await loadPreview() }
+                    }
+                } else { ProgressView() }
+            }
             ReppyStack {
                 if store.pendingRegistration {
-                    ReppyHeading(text: "Создать кабинет тренера")
-                    ReppyField(title: "Как тебя зовут", text: $store.registrationName)
-                    ReppyButton(title: store.busy ? "Создаём кабинет…" : "Создать кабинет", kind: .primary,
-                        disabled: store.busy || store.registrationName.trimmingCharacters(in: .whitespacesAndNewlines).count < 2) { Task { await store.login(register: true) } }
-                    ReppyCaption(text: "Если ты ученик, вставь приглашение от своего тренера и войди заново.")
+                    trainerForm
+                } else if store.verifiedSession && !store.needsProfile {
+                    ReppyButton(title: store.busy ? "Загрузка…" : "Повторить загрузку") {
+                        Task { await store.run { try await store.resumeVerifiedSession() } }
+                    }
+                } else if store.needsProfile || store.profile != nil {
+                    if invited { acceptance }
+                    else if store.needsProfile { trainerForm }
+                } else if !invited || preview != nil {
+                    emailEntry
                 }
-                if let preview {
-                    ReppyHeading(text: "\(preview.studentName), тебя приглашает \(preview.trainerName)")
-                    ReppyCaption(text: "Приглашение действует до \(ReppyDate.display(preview.expiresAt)). При входе будет создана связь с этим тренером.")
+                if !enteringCode || store.verifiedSession {
+                    if (invited && preview == nil && !store.isTrainer) || (!invited && (store.pendingRegistration || store.needsProfile)) {
+                        invitationButton
+                    }
+                    if invited && store.profile == nil { ReppyButton(title: "Закрыть приглашение") { store.closeInvitation() } }
+                    if store.pendingRegistration {
+                        ReppyButton(title: "Вернуться ко входу") { store.cancelRegistration() }
+                    }
+                    if store.verifiedSession && (!invited || !store.needsProfile) {
+                        ReppyButton(title: "Вернуться ко входу") { Task { await store.signOut() } }
+                    }
+                    if store.api == nil { ReppyCaption(text: "Рабочее подключение ещё не настроено. Для знакомства открой демо.") }
                 }
-                if let invitationError { ReppyStatus(message: invitationError, error: true) }
-                if !store.pendingRegistration {
-                    ReppyButton(title: store.busy ? "Подключаем…" : store.profile == nil ? "Войти через Telegram" : "Принять приглашение", icon: "paperplane.fill", kind: .primary,
-                        disabled: store.busy || store.api == nil || !store.networkAvailable) { Task { if store.profile == nil { await store.login() } else { await store.acceptPendingInvitation() } } }
-                    ReppyCaption(text: "Войди через свой Telegram: REPPY откроет уже привязанный кабинет тренера или ученика. Новый кабинет тренера можно создать после входа.")
-                }
-                ReppyButton(title: store.invitation.isEmpty ? "У меня есть приглашение" : "Изменить приглашение", icon: "link", disabled: store.busy) { invitationDraft = store.invitation; invitationOpen = true }
-                if !store.pendingRegistration { ReppyCaption(text: "Впервые входишь как ученик? Сначала открой приглашение от тренера.") }
-                if store.pendingRegistration {
-                    ReppyButton(title: "Вернуться ко входу", disabled: store.busy) { store.cancelRegistration() }
-                }
-                if store.api == nil { ReppyCaption(text: "Рабочее подключение ещё не настроено. Для знакомства открой демо ниже.") }
-            }
-            ReppyButton(title: "Посмотреть демо", compact: true, disabled: store.busy) { demoOpen = true }
+            }.disabled(store.busy)
         }
-        .sheet(isPresented: $invitationOpen) {
-            NavigationStack {
-                ReppyPage(back: true, title: "Приглашение") {
-                    ReppyCaption(text: "Вставь ссылку или токен, который прислал тренер.")
-                    ReppyInvitationInput(text: $invitationDraft)
-                }.reppyFormActions(saveTitle: "Готово", hasChanges: false, save: {
-                    store.invitation = invitationDraft; store.cancelRegistration(); invitationOpen = false
-                }, discard: { invitationOpen = false })
-            }
-        }
+        .interactiveDismissDisabled(store.busy)
+        .sheet(isPresented: $phoneOpen) { PhoneAuthScreen(trainerName: preview?.trainerName) }
+        .sheet(isPresented: $invitationOpen) { invitationSheet }
         .sheet(isPresented: $demoOpen) {
             NavigationStack {
                 ReppyPage(back: true, title: "Попробовать REPPY") {
@@ -59,18 +78,135 @@ struct SignInScreen: View {
                 }.reppyDismissAction()
             }
         }
-        .task(id: store.invitation) {
-            preview = nil; invitationError = nil
-            guard let token = store.invitationToken, let api = store.api else { return }
-            do {
-                try await Task.sleep(for: .milliseconds(400))
-                let next: InvitationPreview = try await api.rpc("get_student_invitation_preview", ["p_token": token], authenticated: false)
-                if !Task.isCancelled, store.invitationToken == token { preview = next }
-            } catch {
-                if !Task.isCancelled, store.invitationToken == token { invitationError = "Приглашение недоступно или истекло. Попроси тренера проверить ссылку." }
+        .task(id: store.invitation) { [invitation = store.invitation] in
+            guard !Task.isCancelled, invitation == store.invitation else { return }
+            registering = false
+            existing = false
+            enteringCode = false
+            alternatives = false
+            name = ""
+            await loadPreview()
+        }
+        .onChange(of: store.verifiedSession) { enteringCode = false }
+    }
+
+    @ViewBuilder private var emailEntry: some View {
+        if !invited {
+            ReppyAuthIntro(title: registering ? "Регистрация тренера" : "Вход")
+        }
+        if !enteringCode && (registering || (invited && !existing)) {
+            ReppyField(title: "Имя и фамилия", text: $name, characterLimit: 120).textContentType(.name)
+        }
+        EmailAuthForm(intent: intent, enteringCode: $enteringCode).id(store.invitation)
+        if !enteringCode {
+            if invited {
+                ReppyButton(title: existing ? "Я новый ученик" : "Уже есть аккаунт? Войти") { existing.toggle() }
+            } else if registering {
+                ReppyButton(title: "Вернуться ко входу") { registering = false }
+            } else {
+                ReppyButton(title: "Зарегистрироваться как тренер") { registering = true; alternatives = false }
+                invitationButton
+            }
+            if registering {
+                ReppyCaption(text: "Уже есть кабинет? Войди прежним способом и привяжи почту в профиле.")
+            } else {
+                ReppyButton(title: "Другие способы входа", icon: alternatives ? "chevron.up" : "chevron.down") { alternatives.toggle() }
+                if alternatives {
+                    ReppyButton(title: telegramTitle, icon: "paperplane.fill",
+                                disabled: store.api == nil || !store.networkAvailable) { Task { await store.login() } }
+                    if store.phoneEnabled {
+                        ReppyButton(title: "Войти по телефону", icon: "phone", disabled: store.api == nil || !store.networkAvailable) {
+                            store.error = nil; phoneOpen = true
+                        }
+                    }
+                    if !invited { ReppyButton(title: "Посмотреть демо") { demoOpen = true } }
+                }
             }
         }
     }
+
+    private var telegramTitle: String {
+        if store.busy { return "Подключаем…" }
+        return invited ? "Войти и принять приглашение через Telegram" : "Войти через Telegram"
+    }
+
+    @ViewBuilder private var trainerForm: some View {
+        ReppyAuthIntro(title: "Регистрация тренера")
+        if let email = store.api?.session?.user.confirmedEmail, store.needsProfile {
+            ReppyCaption(text: "Для " + email + " пока нет профиля. Ученику нужно открыть приглашение от тренера. Если кабинет уже есть, войди прежним способом и привяжи почту в профиле.")
+        } else {
+            ReppyCaption(text: "Если ты ученик, открой приглашение от тренера.")
+        }
+        ReppyField(title: "Имя и фамилия", text: $store.registrationName, characterLimit: 120)
+        ReppyButton(title: store.busy ? "Создаём кабинет…" : "Создать кабинет", kind: .primary,
+                    disabled: !(2...120).contains(store.registrationName.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count)) {
+            Task {
+                if store.pendingRegistration { await store.login(register: true) }
+                else { await store.registerVerifiedTrainer() }
+            }
+        }
+    }
+
+    @ViewBuilder private var acceptance: some View {
+        let newStudent = store.needsProfile && store.api?.session?.user.confirmedEmail != nil
+        if let email = store.api?.session?.user.confirmedEmail, !store.isDemo { ReppyText(text: email) }
+        if store.isTrainer {
+            ReppyCaption(text: "Ты вошёл как тренер. Чтобы принять приглашение, войди в аккаунт ученика.")
+        } else if newStudent, preview != nil {
+            ReppyField(title: "Имя и фамилия", text: $name, characterLimit: 120)
+        } else if let profile = store.profile {
+            ReppyCaption(text: "Аккаунт ученика — " + profile.display_name + ". Имя и связи с другими тренерами сохранятся.")
+        }
+        ReppyButton(title: "Принять приглашение", kind: .primary,
+                    disabled: store.isDemo || store.isTrainer || preview == nil || !store.networkAvailable ||
+                        (newStudent && !(2...120).contains(displayName.unicodeScalars.count))) {
+            Task { await store.acceptPendingInvitation(displayName: displayName) }
+        }
+        ReppyButton(title: "Войти в другой аккаунт") { Task { await store.signOut() } }
+    }
+
+    private var invitationButton: some View {
+        ReppyButton(title: invited ? "Изменить приглашение" : "У меня есть приглашение", icon: "link") {
+            invitationDraft = store.invitation
+            invitationOpen = true
+        }
+    }
+
+    private var invitationSheet: some View {
+        NavigationStack {
+            ReppyPage(back: true, title: "Приглашение") {
+                ReppyCaption(text: "Вставь ссылку или токен, который прислал тренер.")
+                ReppyInvitationInput(text: $invitationDraft)
+                if !invitationDraft.isEmpty && InvitationToken.parse(invitationDraft) == nil {
+                    ReppyText(text: "Проверь ссылку приглашения.", tone: .error)
+                }
+            }.reppyFormActions(saveTitle: "Готово", disabled: InvitationToken.parse(invitationDraft) == nil, hasChanges: false, save: {
+                guard let token = InvitationToken.parse(invitationDraft) else { return }
+                store.openInvitation(token)
+                invitationOpen = false
+            }, discard: { invitationOpen = false })
+        }
+    }
+
+    private func loadPreview() async {
+        preview = nil
+        invitationError = nil
+        guard invited, !store.isTrainer else { return }
+        guard !store.isDemo, let token = store.invitationToken, let api = store.api else {
+            invitationError = InvitationFailure(message: "Для приглашения нужно рабочее подключение к REPPY.")
+            return
+        }
+        do {
+            let next: InvitationPreview = try await api.rpc("get_student_invitation_preview", ["p_token": token], authenticated: false)
+            guard !Task.isCancelled, store.invitationToken == token else { return }
+            preview = next
+            name = api.session?.pendingStudentName ?? next.studentName
+        } catch {
+            guard !Task.isCancelled, store.invitationToken == token else { return }
+            invitationError = InvitationFailure.classify(error)
+        }
+    }
+
     private func openDemo(_ role: Role) {
         do { demoOpen = false; try store.openDemo(role) } catch { store.present(error) }
     }

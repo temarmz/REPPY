@@ -45,6 +45,20 @@ export function filterProgressPeriod(entries: ProgressEntry[], period: ProgressP
   if (period !== 'all') start.setDate(start.getDate() - Number(period) + 1);
   return entries.filter((entry) => entry.timestamp <= now.getTime() && (period === 'all' || entry.timestamp >= start.getTime()));
 }
+// Entries from collectExerciseProgress are newest first, including its
+// session-id tie breaker. Keep the actual entry for navigation and details.
+export function progressTimeline(entries: ProgressEntry[]) {
+  const chronological = [...entries].reverse();
+  const monthly = entries.length > 60 || (entries.length > 1 && entries[0].timestamp - chronological[0].timestamp > 180 * 86400000);
+  if (!monthly) return { monthly, ordered: chronological, plotTimes: chronological.map(entry => entry.timestamp) };
+  const months = new Map<number, ProgressEntry>();
+  for (const entry of chronological) {
+    const date = new Date(entry.timestamp);
+    months.set(new Date(date.getFullYear(), date.getMonth(), 1).getTime(), entry);
+  }
+  return { monthly, ordered: [...months.values()], plotTimes: [...months.keys()] };
+}
+
 export function progressMetric(entry: ProgressEntry, metric: 'max' | 'sum'): number {
   const values = entry.blocks.flatMap((block) => block.sets.filter((set) => set.valid).map((set) =>
     metric === 'max' && block.exercise.loadMode === 'external' && block.exercise.measureType === 'reps'

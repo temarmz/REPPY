@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createInitialState } from '../app/reppy-data.ts';
+import { createInitialState, dateKey, workoutForRepeat } from '../app/reppy-data.ts';
+import { previewDrafts, restoreDrafts } from '../app/legacy-drafts.ts';
 import { loadWorkoutComposerDraft, loadWorkoutPicker, saveWorkoutComposerDraft, saveWorkoutPicker } from '../app/ui-persistence.ts';
 
 function fixture(t) {
@@ -15,6 +16,41 @@ function fixture(t) {
     values.set('reppy-ui:workout-draft:plan', JSON.stringify({ baseline: 'baseline', savedAt, value }));
   } };
 }
+
+test('import keeps chosen dates when today changes, skips stale schedules, other accounts and newer drafts', t => {
+  const { draft } = fixture(t);
+  const storage = globalThis.window.localStorage;
+  const data = createInitialState();
+  const source = data.assignments.find(a => a.id === 'assignment-artem-push-today');
+  const workout = workoutForRepeat(data, source);
+  const template = { name: workout.name, scheduledFor: '2020-01-01', scheduledTime: source.scheduledTime, format: source.format, exercises: workout.exercises };
+  const blank = { name: '', scheduledFor: template.scheduledFor, scheduledTime: '18:00', format: 'in-person', exercises: [] };
+  const create = '/trainer/clients/artem/assign/new';
+  const copy = '/trainer/clients/artem/assign/copy/' + source.id;
+  const repeat = '/trainer/assignments/' + source.id + '/repeat';
+  const record = (key, baseline) => ({ key: 'reppy-ui:workout-draft:' + key,
+    raw: JSON.stringify({ baseline: JSON.stringify(baseline), value: draft, savedAt: 1 }) });
+  const file = JSON.stringify({ format: 'reppy-pages-v1', records: [
+    record(create, blank), record(copy, template), record(repeat, template),
+    record('/trainer/schedule/2020-01-01/artem/new', blank),
+    record('/trainer/schedule/2020-01-01/artem/copy/' + source.id, template),
+    record('/trainer/clients/unknown/assign/new', blank),
+    record('/trainer/assignments/' + source.id + '/edit', template),
+  ] });
+  assert.equal(previewDrafts(file, 'b', { ...data, role: 'student' }, storage).items.length, 0);
+  const { items, skipped } = previewDrafts(file, 'a', data, storage);
+  assert.equal(skipped, 4);
+  assert.equal(items.length, 3);
+  const current = form => JSON.stringify({ ...form, scheduledFor: dateKey() });
+  saveWorkoutComposerDraft('a:' + create, current(blank), { ...draft, name: 'Newer' });
+  assert.equal(restoreDrafts(items, storage), 2);
+  assert.equal(loadWorkoutComposerDraft('a:' + create, current(blank)).name, 'Newer');
+  for (const route of [copy, repeat]) {
+    assert.deepEqual(loadWorkoutComposerDraft('a:' + route, current(template)), JSON.parse(JSON.stringify(draft)));
+    assert.equal(loadWorkoutComposerDraft('b:' + route, current(template)), null);
+    assert.equal(loadWorkoutComposerDraft('a:' + route, current({ ...template, name: 'Changed' })), null);
+  }
+});
 
 for (const [name, corrupt] of [
   ['name object', d => { d.name = {}; }],

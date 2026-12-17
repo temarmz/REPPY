@@ -373,6 +373,7 @@ struct PlanSetRow: View {
     var loadMode: LoadMode
     var unit: String
     @Binding var set: SetPlan
+    var exerciseName: String? = nil
     var showsRemove = true
     var onDelete: () -> Void
     var body: some View {
@@ -380,10 +381,10 @@ struct PlanSetRow: View {
         layout {
             Text(typeSize.isAccessibilitySize ? "Подход \(number)" : String(number)).font(.body).frame(width: typeSize.isAccessibilitySize ? nil : 24)
             if typeSize.isAccessibilitySize { ReppyCaption(text: unit) }
-            ReppyNumericField(title: "Подход \(number), \(unit)", value: Binding(get: { Double(set.targetReps) }, set: { set.targetReps = ReppyValidation.integer($0) }), integer: true)
+            ReppyNumericField(title: "Подход \(number), \(unit)", value: Binding(get: { Double(set.targetReps) }, set: { set.targetReps = ReppyValidation.integer($0) }), integer: true, exerciseName: exerciseName)
             if loadMode == .external {
                 if typeSize.isAccessibilitySize { ReppyCaption(text: "Вес, кг") }
-                ReppyNumericField(title: "Вес подхода \(number), кг", value: $set.targetWeight)
+                ReppyNumericField(title: "Вес подхода \(number), кг", value: $set.targetWeight, exerciseName: exerciseName)
             }
             if showsRemove { Button(action: onDelete) { ReppyToolbarIcon(icon: "minus") }.buttonStyle(.plain).accessibilityLabel("Удалить подход \(number)") }
         }
@@ -400,10 +401,10 @@ struct ActiveSetRow: View {
         layout {
             Text(typeSize.isAccessibilitySize ? "Подход \(result.set_number)" : String(result.set_number)).font(.body).frame(width: typeSize.isAccessibilitySize ? nil : 24)
             if typeSize.isAccessibilitySize { ReppyCaption(text: exercise.unit) }
-            ReppyNumericField(title: "Фактически, \(exercise.unit), подход \(result.set_number)", value: Binding(get: { Double(result.actual_reps) }, set: { WorkoutExecution.setActualAmount($0, result: &result, editingHistory: editingHistory) }), integer: true)
+            ReppyNumericField(title: "Фактически, \(exercise.unit), подход \(result.set_number)", value: Binding(get: { Double(result.actual_reps) }, set: { WorkoutExecution.setActualAmount($0, result: &result, editingHistory: editingHistory) }), integer: true, exerciseName: exercise.name)
             if exercise.loadMode == .external {
                 if typeSize.isAccessibilitySize { ReppyCaption(text: "Фактический вес, кг") }
-                ReppyNumericField(title: "Фактический вес подхода \(result.set_number), кг", value: Binding(get: { result.actual_weight }, set: { result.actual_weight = $0; if editingHistory { result.completed = result.actual_reps > 0 } }))
+                ReppyNumericField(title: "Фактический вес подхода \(result.set_number), кг", value: Binding(get: { result.actual_weight }, set: { result.actual_weight = $0; if editingHistory { result.completed = result.actual_reps > 0 } }), exerciseName: exercise.name)
             }
         }
     }
@@ -520,10 +521,14 @@ struct InstructionScreen: View {
     }
 }
 struct ReppyInstructionEquipment: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     var equipment: String?
     var body: some View {
         if let equipment, !equipment.isEmpty, equipment != "Свой вес" {
-            ReppyStack(compact: true) { ReppyCaption(text: "ОБОРУДОВАНИЕ"); ReppyHeading(text: equipment) }
+            ReppyStack(compact: true) {
+                ReppyCaption(text: typeSize.isAccessibilitySize ? "Оборудование" : "ОБОРУДОВАНИЕ")
+                ReppyHeading(text: equipment)
+            }
         }
     }
 }

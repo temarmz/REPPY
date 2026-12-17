@@ -83,11 +83,9 @@ final class SmokeTests: XCTestCase {
         if role == "trainer" {
             app.buttons["Ученики"].tap()
             revealAndTap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Артем А.,")).firstMatch, in: app)
-            let workoutRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Грудь и плечи")).firstMatch
-            findBelowFold(workoutRow, in: app)
-            revealAndTap(workoutRow, in: app)
+            revealAndTap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Грудь и плечи")).firstMatch, in: app, scrollToFind: true)
         } else { revealAndTap(app.buttons["Посмотреть тренировку"].firstMatch, in: app) }
-        revealAndTap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Инструкция:")).firstMatch, in: app)
+        revealAndTap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Инструкция:")).firstMatch, in: app, scrollToFind: true)
         XCTAssertTrue(app.staticTexts["Тренер пока не добавил видео"].waitForExistence(timeout: 5)); capture(app, "instruction-" + suffix)
         revealAndTap(app.buttons["Закрыть"], in: app)
         if role == "trainer" {
@@ -185,7 +183,7 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(name.waitForExistence(timeout: 5)); capture(app, "invite-\(suffix)")
         revealAndTap(name, in: app); name.typeText("Демо ученик")
         app.buttons["dismiss-keyboard"].firstMatch.tap()
-        revealAndTap(app.buttons["Продолжить"], in: app)
+        revealAndTap(app.buttons["Создать ссылку"], in: app)
         XCTAssertTrue(app.staticTexts["Ссылка готова"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Скопировать ссылку"].isEnabled); capture(app, "ready-\(suffix)")
         revealAndTap(app.buttons["Готово"], in: app)
@@ -213,7 +211,7 @@ final class SmokeTests: XCTestCase {
                 if role == "trainer" {
                     app.buttons["Ученики"].tap()
                     revealAndTap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Артем А.,")).firstMatch, in: app)
-                    revealAndTap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Грудь и плечи")).firstMatch, in: app)
+                    revealAndTap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Грудь и плечи")).firstMatch, in: app, scrollToFind: true)
                 } else { revealAndTap(app.buttons["Посмотреть тренировку"].firstMatch, in: app) }
                 let start = app.buttons.matching(NSPredicate(format: "label IN %@", ["Начать тренировку", "Продолжить тренировку"])).firstMatch
                 XCTAssertTrue(start.waitForExistence(timeout: 5)); capture(app, "\(role)-assignment-\(theme)")
@@ -249,6 +247,11 @@ final class SmokeTests: XCTestCase {
                 } else {
                     revealAndTap(app.buttons["Удалить тренировку"], in: app)
                     XCTAssertTrue(app.buttons["Отмена"].waitForExistence(timeout: 5), app.debugDescription); app.buttons["Отмена"].tap()
+                    XCTAssertTrue(app.navigationBars["Результат тренировки"].waitForExistence(timeout: 5))
+                    for _ in 0..<20 {
+                        if app.staticTexts["Длительность"].exists { break }
+                        app.swipeDown()
+                    }
                     XCTAssertTrue(app.staticTexts["Длительность"].exists)
                 }
                 app.terminate()
@@ -315,7 +318,7 @@ final class SmokeTests: XCTestCase {
         let app = XCUIApplication(); app.launchArguments = ["--demo-trainer", "-appearance", "dark", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]; app.launch()
         XCTAssertTrue(app.buttons["Ученики"].waitForExistence(timeout: 15)); app.buttons["Ученики"].tap()
         revealAndTap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Артем А.,")).firstMatch, in: app)
-        revealAndTap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Грудь и плечи")).firstMatch, in: app)
+        revealAndTap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Грудь и плечи")).firstMatch, in: app, scrollToFind: true)
         revealAndTap(app.buttons["Редактировать"], in: app)
         revealAndTap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Инструкция и видео:")).firstMatch, in: app)
         let field = app.textFields["Подробное описание упражнения"]
@@ -332,32 +335,104 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(app.buttons["Удалить изменения"].waitForExistence(timeout: 5)); app.buttons["Удалить изменения"].tap()
         app.terminate()
     }
-    // At accessibility sizes lazy rows may not enter the hierarchy until scrolled.
-    @MainActor private func findBelowFold(_ element: XCUIElement, in app: XCUIApplication) {
-        if element.waitForExistence(timeout: 5) { return }
-        for _ in 0..<4 {
-            app.swipeUp(velocity: .slow)
-            if element.waitForExistence(timeout: 1) { return }
+    @MainActor private func revealAndTap(_ element: XCUIElement, in app: XCUIApplication, scrollToFind: Bool = false,
+                                        file: StaticString = #filePath, line: UInt = #line) {
+        // Below the fold at large text sizes, an agenda row or the first
+        // instruction may be absent from the initial accessibility snapshot.
+        if scrollToFind && !element.waitForExistence(timeout: 2) {
+            for _ in 0..<8 {
+                app.swipeUp(velocity: .slow)
+                if element.exists { break }
+            }
         }
-        XCTFail("Missing element after scrolling: \(element)\n\(app.debugDescription)")
-    }
-    @MainActor private func revealAndTap(_ element: XCUIElement, in app: XCUIApplication) {
-        XCTAssertTrue(element.waitForExistence(timeout: 5))
+        XCTAssertTrue(element.waitForExistence(timeout: 5), file: file, line: line)
         for _ in 0..<16 {
             let bar = app.tabBars.firstMatch
-            let coveredByTabs = bar.exists && bar.isHittable && element.frame.midY >= bar.frame.minY
+            // iOS 18 may expose the underlying hidden tab bar with a null
+            // frame during a full-screen workout. It has no valid hit point.
+            let tabFrame = bar.exists ? bar.frame : .null
+            let coveredByTabs = !tabFrame.isEmpty && tabFrame.minY.isFinite && element.frame.midY >= tabFrame.minY && bar.isHittable
             let field = element.elementType == .textField || element.elementType == .textView
             let headerBottom = app.navigationBars.allElementsBoundByIndex.last?.frame.maxY ?? app.frame.minY
             let coveredByHeader = field && element.frame.minY < headerBottom + 8
             if element.isHittable && !coveredByTabs && !coveredByHeader { break }
             if coveredByHeader || element.frame.midY < app.frame.midY { app.swipeDown(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
         }
-        XCTAssertTrue(element.isHittable); element.tap()
+        XCTAssertTrue(element.isHittable, file: file, line: line); element.tap()
     }
     @MainActor private func capture(_ app: XCUIApplication, _ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
     override func setUpWithError() throws { continueAfterFailure = false }
+    @MainActor func testOfflineWorkoutSurvivesProcessRestart() {
+        let app = XCUIApplication()
+        let args = ["--demo-student", "-appearance", "dark", "--audit-screen", "offline-workout", "--audit-namespace", UUID().uuidString]
+        app.launchArguments = args + ["--audit-seed-workout"]
+        app.launch()
+        defer { app.terminate() }
+        let add = app.buttons["Добавить подход"].firstMatch
+        let fields = app.textFields.matching(NSPredicate(format: "label BEGINSWITH %@", "Фактически, повторы"))
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        let before = fields.count
+        let number = fields.allElementsBoundByIndex.filter { $0.frame.minY < add.frame.minY }.count + 1
+        revealAndTap(add, in: app)
+        let added = app.textFields["Фактически, повторы, подход \(number)"].firstMatch
+        revealAndTap(added, in: app)
+        added.typeText("37")
+        app.buttons["dismiss-keyboard"].firstMatch.tap()
+        XCTAssertEqual(added.value as? String, "37")
+        XCTAssertEqual(fields.count, before + 1)
+        XCTAssertTrue(app.buttons["Повторить"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Сохранено"].exists)
+        app.terminate()
+        app.launchArguments = args + ["--audit-reconnect"]
+        app.launch()
+        XCTAssertTrue(added.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Повторить"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["Сохранено"].exists)
+        XCTAssertEqual(added.value as? String, "37")
+        XCTAssertEqual(fields.count, before + 1)
+        capture(app, "offline-workout-recovered")
+        XCTAssertTrue(app.staticTexts["Сохранено"].waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["Повторить"].firstMatch.exists)
+        XCTAssertEqual(added.value as? String, "37")
+        XCTAssertEqual(fields.count, before + 1)
+        capture(app, "offline-workout-synced")
+    }
+
+    @MainActor func testAssignedWorkoutBackResumeAndFinish() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--demo-student", "-appearance", "light", "-AppleLanguages", "(ru)"]
+        app.launch()
+        defer { app.terminate() }
+        revealAndTap(app.buttons["Посмотреть тренировку"].firstMatch, in: app)
+        revealAndTap(app.buttons["Начать тренировку"], in: app)
+        let field = app.textFields["Фактически, повторы, подход 1"].firstMatch
+        revealAndTap(field, in: app)
+        XCTAssertTrue(field.label.hasPrefix("Фактически, повторы, подход 1, "))
+        XCTAssertGreaterThanOrEqual(field.frame.width, 44)
+        field.typeText("37")
+        app.buttons["dismiss-keyboard"].firstMatch.tap()
+        XCTAssertEqual(field.value as? String, "37")
+        let back = app.navigationBars.buttons.matching(NSPredicate(format: "label IN %@", ["Назад", "Тренировка", "Back"])).firstMatch
+        revealAndTap(back, in: app)
+        XCTAssertTrue(app.buttons["Продолжить тренировку"].waitForExistence(timeout: 5))
+        capture(app, "assigned-resume-light")
+        revealAndTap(app.buttons["Продолжить тренировку"], in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "37")
+        capture(app, "assigned-active-light")
+        revealAndTap(app.buttons["Завершить тренировку"], in: app)
+        revealAndTap(app.buttons["Подтвердить завершение"], in: app)
+        XCTAssertTrue(app.navigationBars["Результат тренировки"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Начало по плану · ")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Фактическое начало · ")).firstMatch.exists)
+        capture(app, "assigned-result-light")
+        let set = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Подход 1, 37")).firstMatch
+        for _ in 0..<12 { if set.exists { break }; app.swipeUp() }
+        XCTAssertEqual(set.value as? String, "Выполнен")
+    }
+
     @MainActor func testActiveWorkoutKeyboardAndFinishOnSmallScreen() {
         runActiveWorkoutScenario(accessibility: false)
     }
@@ -376,7 +451,7 @@ final class SmokeTests: XCTestCase {
         let start = app.buttons.matching(NSPredicate(format: "label IN %@", ["Начать тренировку", "Продолжить тренировку"])).firstMatch
         XCTAssertTrue(start.waitForExistence(timeout: 5)); revealAndTap(start, in: app)
         let instruction = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Инструкция:")).firstMatch
-        revealAndTap(instruction, in: app)
+        revealAndTap(instruction, in: app, scrollToFind: true)
         XCTAssertTrue(app.buttons["Закрыть"].waitForExistence(timeout: 5))
         capture(app, accessibility ? "instruction-largest-text" : "instruction-small")
         revealAndTap(app.buttons["Закрыть"], in: app)
@@ -394,10 +469,24 @@ final class SmokeTests: XCTestCase {
         feedbackField.typeText("Тренировка прошла хорошо")
         app.buttons["dismiss-keyboard"].firstMatch.tap()
         capture(app, accessibility ? "active-finish-largest-text" : "active-finish-small")
+        if accessibility {
+            let rating = app.buttons["Как прошла тренировка?"].firstMatch
+            XCTAssertTrue(rating.waitForExistence(timeout: 5))
+            XCTAssertEqual(rating.value as? String, "Без оценки")
+            XCTAssertGreaterThanOrEqual(rating.frame.height, 44)
+            revealAndTap(rating, in: app)
+            let good = app.buttons["Хорошо"].firstMatch
+            XCTAssertTrue(good.waitForExistence(timeout: 5))
+            good.tap()
+            XCTAssertEqual(rating.value as? String, "Хорошо")
+        }
         revealAndTap(app.buttons["Подтвердить завершение"], in: app)
-        XCTAssertTrue(app.buttons["Подтвердить завершение"].waitForNonExistence(timeout: 10))
-        findBelowFold(app.staticTexts["Длительность"], in: app)
-        findBelowFold(app.staticTexts["Тренировка прошла хорошо"], in: app)
+        XCTAssertTrue(app.navigationBars["Результат тренировки"].waitForExistence(timeout: 10), app.debugDescription)
+        capture(app, accessibility ? "student-result-largest-text" : "student-result-small")
+        for _ in 0..<6 { if app.staticTexts["Длительность"].exists { break }; app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(app.staticTexts["Длительность"].waitForExistence(timeout: 10))
+        for _ in 0..<6 { if app.staticTexts["Тренировка прошла хорошо"].exists { break }; app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(app.staticTexts["Тренировка прошла хорошо"].waitForExistence(timeout: 10))
         app.terminate()
     }
     @MainActor func testProfileKeyboardCancelOnSmallScreen() {
@@ -623,12 +712,14 @@ final class SmokeTests: XCTestCase {
     }
     @MainActor func testMinimalSignInAndDemoSheet() {
         for theme in ["light", "dark"] {
-            let app = XCUIApplication(); app.launchArguments = ["-appearance", theme]; app.launch()
-            XCTAssertTrue(app.buttons["Войти через Telegram"].waitForExistence(timeout: 15))
+            let app = XCUIApplication(); app.launchArguments = ["--audit-sign-in", "-appearance", theme]; app.launch()
+            XCTAssertTrue(app.textFields["Электронная почта"].waitForExistence(timeout: 15))
             XCTAssertFalse(app.buttons["Профиль"].exists)
             let screenshot = XCTAttachment(screenshot: app.screenshot())
             screenshot.name = "sign-in-\(theme)"; screenshot.lifetime = .keepAlways; add(screenshot)
-            app.buttons["Посмотреть демо"].tap()
+            app.buttons["Другие способы входа"].tap()
+            XCTAssertTrue(app.buttons["Войти через Telegram"].exists)
+            revealAndTap(app.buttons["Посмотреть демо"], in: app)
             XCTAssertTrue(app.buttons["Демо тренера"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.buttons["Демо ученика"].exists)
             app.buttons["Закрыть"].tap()
@@ -636,7 +727,8 @@ final class SmokeTests: XCTestCase {
             XCTAssertTrue(app.textFields["Приглашение"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.buttons["Вставить приглашение"].exists)
             capture(app, "native-invitation-" + theme)
-            app.buttons["Готово"].tap()
+            XCTAssertFalse(app.buttons["Готово"].isEnabled)
+            app.navigationBars.buttons["Назад"].tap()
             app.terminate()
         }
     }

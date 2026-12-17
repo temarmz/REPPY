@@ -160,16 +160,31 @@ test('empty data has actionable trainer and student states', async ({ page }, te
 
   await page.goto('/#/trainer');
   await page.reload();
-  await page.locator('.today-empty').click();
+  await page.getByRole('button', { name: 'Пригласить ученика', exact: true }).click();
   await expect(page).toHaveURL(/#\/trainer\/clients\/invite$/);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByLabel('Имя ученика').fill('Ричард: тестовая ссылка');
-  await page.getByRole('button', { name: 'Продолжить', exact: true }).click();
+  await page.getByRole('button', { name: 'Создать ссылку', exact: true }).click();
   await page.getByRole('button', { name: 'Готово', exact: true }).click();
   await page.getByRole('button', { name: /Ричард: тестовая ссылка/ }).click();
   await page.getByRole('button', { name: 'Создать новую ссылку приглашения' }).click();
-  await page.getByRole('button', { name: 'Продолжить', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Скопировать ссылку' })).toBeVisible();
+  await page.getByRole('button', { name: 'Создать ссылку', exact: true }).click();
+  const link = await page.getByRole('main').getByRole('status').innerText();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: async ({ url }: ShareData) => {
+      document.body.dataset.sharedUrl = url;
+    } });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async (url: string) => { document.body.dataset.copiedUrl = url; },
+    } });
+  });
+  await page.getByRole('button', { name: 'Поделиться', exact: true }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-shared-url', link);
+  await page.getByRole('button', { name: 'Скопировать ссылку' }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-copied-url', link);
+  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await invite.click();
+  await expect(page.getByLabel('Имя ученика')).toHaveValue('');
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('reppy-demo-v0')!).students.length)).toBe(1);
 
   await page.evaluate(() => {

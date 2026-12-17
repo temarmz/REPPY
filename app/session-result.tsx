@@ -1,10 +1,10 @@
 import ModalFrame from './ui/modal-frame';
 import { Field } from './ui/patterns';
-import { Page, DefinitionList, Box, DefinitionTerm, DefinitionValue, Section, Inline, Small, Strong, Paragraph, Card, Header, Heading, SelectOption } from './ui/elements';
+import { Page, DefinitionList, Box, DefinitionTerm, DefinitionValue, Section, Inline, Small, Strong, Paragraph, Card, Header, Heading, SelectOption, Time } from './ui/elements';
 import { DraftAccount, ClearDraftAfterSave } from './draft-account';
 import { clearUiDraft, loadUiDraft, saveUiDraft } from './ui-persistence';
 import { useContext, useEffect, useState } from 'react';
-import { findSessionWorkout, formatDay, type DemoState, type WorkoutSession } from './reppy-data';
+import { findSessionWorkout, type DemoState, type WorkoutSession } from './reppy-data';
 import Icon from './ui/icon';
 import { ActionButton, Select, Textarea } from './ui/controls';
 import ConfirmationModal from './ui/confirmation-modal';
@@ -15,7 +15,8 @@ import { go } from './navigation';
 import { isSessionCharged } from './subscription-ledger';
 import { MOODS, moodLabel } from './mood';
 import { actualSetLabel, exerciseMetadata, formatElapsedTime } from './workout-display';
-import { assignmentScheduleLabel } from './schedule-display';
+import { actualStartLabel, assignmentDateTime, plannedStartLabel } from './schedule-display';
+import { PersistencePhaseContext } from './ui/app-status';
 
 export default function SessionResult({
   data,
@@ -44,6 +45,7 @@ export default function SessionResult({
   const [comment, setComment] = useState(session.comment ?? '');
   const [deleteOpen, setDeleteOpen] = useState(false);
   const clearAfterSave = useContext(ClearDraftAfterSave);
+  const phase = useContext(PersistencePhaseContext);
   const feedbackKey = `feedback:${useContext(DraftAccount)}:${data.role}:${session.id}`;
   useEffect(() => {
     if (!feedbackOpen) return;
@@ -63,7 +65,11 @@ export default function SessionResult({
   return (
     <Page className="content-page narrow-page">
       <RoutePageHeader back={trainerView ? `/trainer/clients/${session.studentId}` : '/student/calendar'} semanticBack eyebrow={`${trainerView ? `${student?.name} · ` : ''}${sessionState}`} preserveEyebrowCase title={workout.name.toUpperCase()} />
-      <Paragraph>{assignment?.scheduledTime && assignment.format !== 'online' && 'Начало по плану · '}{assignment ? assignmentScheduleLabel(assignment) : formatDay(session.completedAt ?? session.startedAt)}</Paragraph>
+      <Paragraph className="session-timing">
+        {assignment && <Time dateTime={assignmentDateTime(assignment)}>{plannedStartLabel(assignment)}</Time>}
+        <Time dateTime={session.startedAt}>{actualStartLabel(session.startedAt)}</Time>
+        {phase !== 'idle' && <Inline role="status">{phase === 'error' ? 'Изменения не подтверждены' : phase === 'loading' ? 'Обновляем данные…' : 'Сохраняем изменения…'}</Inline>}
+      </Paragraph>
       <DefinitionList className="session-summary" aria-label="Итоги тренировки">
         <Box><DefinitionTerm>Длительность</DefinitionTerm><DefinitionValue>{elapsed}</DefinitionValue></Box>
         <Box><DefinitionTerm>Подходы</DefinitionTerm><DefinitionValue>{session.results.length}</DefinitionValue></Box>

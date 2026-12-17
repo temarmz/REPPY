@@ -29,6 +29,20 @@ export function isScheduleDate(value: string) {
   return !Number.isNaN(parsed.getTime()) && dateKey(parsed) === value && value >= dateKey();
 }
 
+// Requested dates and times are wall-clock values in the assignment's
+// time zone. Demo assignments use the device's current zone.
+export function scheduleMinute(timeZone?: string, now = new Date()) {
+  const options = { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const;
+  let formatter;
+  try {
+    formatter = new Intl.DateTimeFormat('en', { ...options, timeZone });
+  } catch {
+    formatter = new Intl.DateTimeFormat('en', { ...options, timeZone: 'UTC' });
+  }
+  const parts = Object.fromEntries(formatter.formatToParts(now).map(({ type, value }) => [type, value]));
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
 export function dateAfter(value: string, days: number) {
   const next = new Date(`${value}T12:00:00`);
   next.setDate(next.getDate() + days);
@@ -45,6 +59,23 @@ export function assignmentTimeLabel(assignment: Assignment) {
 
 export function assignmentScheduleLabel(assignment: Assignment) {
   return `${formatCalendarDay(assignment.scheduledFor)} · ${assignmentTimeLabel(assignment)}`;
+}
+
+function resultDay(date: Date) {
+  return new Intl.DateTimeFormat('ru-RU', {
+    day: 'numeric', month: 'long', year: date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
+  }).format(date).replace(/\s*г\.$/, '');
+}
+
+export function plannedStartLabel(assignment: Assignment) {
+  const label = assignment.format === 'online' ? 'По плану' : 'Начало по плану';
+  return `${label} · ${resultDay(new Date(assignment.scheduledFor + 'T12:00:00'))} · ${assignmentTimeLabel(assignment)}`;
+}
+
+export function actualStartLabel(startedAt: string) {
+  const date = new Date(startedAt);
+  const time = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' }).format(date);
+  return `Фактическое начало · ${resultDay(date)} · ${time}`;
 }
 
 export function assignmentDateTime(assignment: Assignment) {

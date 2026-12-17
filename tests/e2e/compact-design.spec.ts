@@ -25,7 +25,7 @@ for (const theme of ['dark', 'light'] as const) {
 
     await page.goto('/#/trainer/clients/invite');
     const input = page.getByLabel('Имя ученика');
-    const submit = page.getByRole('button', { name: 'Продолжить', exact: true });
+    const submit = page.getByRole('button', { name: 'Создать ссылку', exact: true });
     await expect(input).toHaveCSS('height', '56px');
     await expect(submit).toHaveCSS('min-height', '56px');
     await expectVisibleButtonSurfaces(page);

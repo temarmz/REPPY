@@ -6,7 +6,8 @@ struct SessionDraft: Codable {
     var results: [SetResult]
 
     func matches(_ remote: WorkoutSession, results stored: [SetResult]) -> Bool {
-        session.id == remote.id && workout == remote.workout_snapshot &&
+        session.id == remote.id && session.assignment_id == remote.assignment_id &&
+            session.completed_at == remote.completed_at && workout == remote.workout_snapshot &&
             results.sorted { $0.id < $1.id } == stored.sorted { $0.id < $1.id }
     }
 }
@@ -46,11 +47,17 @@ struct ActiveWorkoutScreen: View {
     private var activeContent: some View {
         ReppyPage(back: true, onConflictReload: { confirmReload = true }) {
             if let value = draft {
-                if let assignment = store.data.assignments.first(where: { $0.id == value.session.assignment_id }) { ReppyCaption(text: "\(store.data.student(for: assignment)?.name ?? "Ученик") · \(assignment.scheduleLabel)") }
+                if let assignment = store.data.assignments.first(where: { $0.id == value.session.assignment_id }) {
+                    let student = store.data.student(for: assignment)?.name
+                    let schedule = editingHistory ? assignment.plannedStartLabel : assignment.scheduleLabel
+                    ReppyCaption(text: (student.map { $0 + " · " } ?? "") + schedule)
+                }
                 if editingHistory { ReppyField(title: "Название тренировки", text: Binding(get: { draft?.workout.name ?? "" }, set: { draft?.workout.name = $0 })) }
                 else { ReppyTitle(text: value.workout.name) }
-                if store.conflict || status == .outdatedDraft {
+                if needsResolution {
                     ReppyButton(title: "Загрузить актуальную тренировку", icon: "arrow.clockwise", disabled: saving || store.busy) { confirmReload = true }
+                } else if status == .failed {
+                    ReppyButton(title: "Повторить", icon: "arrow.clockwise", disabled: saving || store.busy) { Task { await flush() } }
                 }
                 if editingHistory, let completedAt = value.session.completed_at.flatMap(ReppyDate.parse) {
                     ReppyWorkoutOverview(elapsed: elapsed(from: value.session.started_at, now: completedAt), status: status)
@@ -75,7 +82,7 @@ struct ActiveWorkoutScreen: View {
                         })
                 }
                 ReppyButton(title: editingHistory ? "Сохранить исправления" : "Завершить тренировку", icon: "checkmark", kind: .primary, disabled: saving || store.busy) {
-                    if status == .outdatedDraft || store.conflict { confirmReload = true; return }
+                    if needsResolution { confirmReload = true; return }
                     if editingHistory { Task { await flush(); if revision == savedRevision { dismiss() } } } else { finish = true }
                 }
                 if editingHistory && revision != savedRevision {
@@ -107,6 +114,7 @@ struct ActiveWorkoutScreen: View {
                 if !editingHistory, !busy, !saving, !restoringRemote, status == .pending || status == .restored, store.error == nil, !store.conflict, revision != savedRevision { Task { await flush() } }
             }
             .onChange(of: store.networkAvailable) { _, available in if available && !editingHistory { Task { await flush() } } }
+            .onChange(of: store.offlineWorkoutsOnly) { _, offline in if !offline && !editingHistory { Task { await flush() } } }
             .onChange(of: store.data.sessions.first(where: { $0.id == sessionID })?.revision) { _, _ in
                 syncServerVersionIfClean()
             }
@@ -119,7 +127,8 @@ struct ActiveWorkoutScreen: View {
                     ReppyPage(back: true) {
                         ReppyTitle(text: "Завершить тренировку?")
                         if store.isTrainer { ReppyToggle(title: "Списать одно занятие", value: $charge) }
-                        ReppyPicker(title: "Как прошла тренировка?", selection: $feedbackMood) {
+                        ReppyPicker(title: "Как прошла тренировка?", selection: $feedbackMood,
+                                    selectedTitle: Mood(rawValue: feedbackMood)?.title ?? "Без оценки") {
                             Text("Без оценки").tag("")
                             ForEach(Mood.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
                         }
@@ -156,7 +165,9 @@ struct ActiveWorkoutScreen: View {
                     restoringRemote = true
                     await store.reload()
                     restoringRemote = false
-                    guard store.error == nil, let remote = store.data.sessions.first(where: { $0.id == sessionID }), (remote.completed_at == nil || editingHistory) else { return }
+                    guard store.error == nil, draftAccount == store.accountKey,
+                          let remote = store.data.sessions.first(where: { $0.id == sessionID }),
+                          remote.completed_at == local.session.completed_at else { status = .outdatedDraft; return }
                     baseResults = store.data.sessionResults(sessionID)
                     draft = SessionDraft(session: remote, workout: local.workout, results: local.results)
                     status = .pending
@@ -167,6 +178,7 @@ struct ActiveWorkoutScreen: View {
                 Button("Оставить черновик", role: .cancel) {}
             }
     }
+    private var needsResolution: Bool { store.conflict || status == .conflict || status == .outdatedDraft }
     private var relationshipID: String { store.data.assignments.first { $0.id == draft?.session.assignment_id }?.relationship_id ?? "" }
     private func addSet(to id: String) {
         guard let index = draft?.workout.exercises.firstIndex(where: { $0.id == id }) else { return }
@@ -201,7 +213,7 @@ struct ActiveWorkoutScreen: View {
         defer { restoringRemote = false }
         debounce?.cancel()
         await store.reload()
-        guard store.error == nil, let session = store.data.sessions.first(where: { $0.id == sessionID }) else { return }
+        guard store.error == nil, draftAccount == store.accountKey, let session = store.data.sessions.first(where: { $0.id == sessionID }) else { return }
         let results = store.data.sessionResults(sessionID)
         draft = SessionDraft(session: session, workout: session.workout_snapshot, results: results)
         baseResults = results
@@ -243,7 +255,7 @@ struct ActiveWorkoutScreen: View {
         if next.results != value.results { draft?.results = next.results }
     }
     private func changed() {
-        guard let draft, (draft.session.completed_at == nil || editingHistory), !completed else { return }
+        guard let draft, draftAccount == store.accountKey, (draft.session.completed_at == nil || editingHistory), !completed else { return }
         // Reverting while a write is in flight is a new edit: the pending
         // acknowledgement can still replace the value currently in the store.
         if !saving, let saved = store.data.sessions.first(where: { $0.id == sessionID }),
@@ -255,21 +267,23 @@ struct ActiveWorkoutScreen: View {
             return
         }
         revision += 1
-        if status != .outdatedDraft { status = .pending }
-        do { try DraftStorage.save(draft, account: store.accountKey, key: draftKey) } catch { store.present(error) }
-        if !editingHistory && status != .outdatedDraft { scheduleSave() }
+        if !needsResolution { status = .pending }
+        do { try DraftStorage.save(draft, account: draftAccount, key: draftKey) } catch { store.present(error) }
+        if !editingHistory && !needsResolution && !saving { scheduleSave() }
     }
     private func scheduleSave() {
         debounce?.cancel()
         debounce = Task { try? await Task.sleep(for: .milliseconds(700)); guard !Task.isCancelled else { return }; await flush() }
     }
     private func flush() async {
-        guard let value = draft, !saving, !restoringRemote, !store.busy, revision != savedRevision else { return }
-        guard status != .outdatedDraft else { return }
+        guard let value = draft, draftAccount == store.accountKey, !saving, !restoringRemote, !store.busy, revision != savedRevision else { return }
+        guard status != .outdatedDraft && status != .conflict else { return }
         guard !store.conflict else { status = .conflict; return }
+        guard store.workoutNetworkAvailable else { status = .failed; return }
         saving = true; status = .saving; let version = revision
         let success = await store.run { try await store.saveProgress(value.session, workout: value.workout, results: value.results, baseResults: baseResults) }
         saving = false
+        guard draftAccount == store.accountKey else { return }
         if success, let session = store.data.sessions.first(where: { $0.id == sessionID }) {
             let confirmed = store.data.sessionResults(sessionID)
             if revision != version, let current = draft {
@@ -293,10 +307,14 @@ struct ActiveWorkoutScreen: View {
                 if let draft { do { try DraftStorage.save(draft, account: store.accountKey, key: draftKey) } catch { store.present(error) } }
                 await flush()
             }
-        } else { status = .failed }
+        } else { status = store.conflict ? .conflict : .failed }
     }
     private func complete() async {
-        guard status != .outdatedDraft else { finish = false; confirmReload = true; return }
+        guard !needsResolution else { finish = false; confirmReload = true; return }
+        guard store.workoutNetworkAvailable else {
+            store.present(APIError.message("Для завершения тренировки подключись к сети."))
+            return
+        }
         if var value = draft {
             value.results = value.results.map { result in var next = result; next.completed = next.actual_reps > 0; return next }
             draft = value

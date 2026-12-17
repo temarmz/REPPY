@@ -41,6 +41,7 @@ public struct Relationship: Codable, Identifiable, ReppySendable {
     public var status: String
     public var color: String
     public var updated_at: String
+    public var timezone: String? = nil
 }
 public struct InstructionVideo: Codable, Equatable, ReppySendable {
     public var id: String
@@ -114,8 +115,14 @@ public struct Assignment: Codable, Identifiable, ReppySendable {
     public var reschedule_scheduled_time: String?
     public var reschedule_requested_at: String?
     public var revision: Int
+    public var timezone: String? = nil
     public var scheduleLabel: String {
         ReppyDate.display(scheduled_for) + " · " + (format == .online ? "Онлайн · в удобное время" : String((scheduled_time ?? "").prefix(5)))
+    }
+    public var plannedStartLabel: String {
+        let day = ReppyDate.display(scheduled_for)
+        if format == .online { return "По плану · \(day) · Онлайн" }
+        return "Начало по плану · \(day) · \(scheduled_time?.prefix(5) ?? "—")"
     }
     public func statusLabel(sessions: [WorkoutSession], today: String = ReppyDate.day()) -> String {
         if status == "completed" || sessions.contains(where: { $0.assignment_id == id && $0.completed_at != nil }) {
@@ -163,6 +170,10 @@ public struct WorkoutSession: Codable, Identifiable, ReppySendable {
     public var auto_completed: Bool? = nil
     public var charge_status: String?
     public var revision: Int
+    public var actualStartLabel: String {
+        guard let start = ReppyDate.parse(started_at) else { return "Фактическое начало · —" }
+        return "Фактическое начало · " + ReppyDate.format(start, pattern: "d MMMM · HH:mm")
+    }
 }
 public struct SubscriptionEntry: Codable, Identifiable, ReppySendable {
     public var id: String
@@ -190,6 +201,11 @@ public struct ExerciseDefinition: Codable, Identifiable, ReppySendable {
     public var measure_type: MeasureType
     public var load_mode: LoadMode
     public var archived_at: String?
+
+    fileprivate var catalogKey: [String] {
+        [name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(with: Locale(identifier: "ru_RU")),
+         primary_muscle.isEmpty ? muscle_groups.first ?? "" : primary_muscle]
+    }
 }
 public struct AppData: Codable, ReppySendable {
     public var demoDay: String?
@@ -201,6 +217,13 @@ public struct AppData: Codable, ReppySendable {
     public var results: [SetResult] = []
     public var subscriptions: [SubscriptionEntry] = []
     public var definitions: [ExerciseDefinition] = []
+    // Keep both IDs for existing workouts, but offer the trainer's own version for new ones.
+    public var selectableDefinitions: [ExerciseDefinition] {
+        let active = definitions.filter { $0.archived_at == nil }
+        let personalKeys = Set(active.lazy.filter { $0.owner_id != nil }.map(\.catalogKey))
+        if personalKeys.isEmpty { return active }
+        return active.filter { $0.owner_id != nil || !personalKeys.contains($0.catalogKey) }
+    }
     public init() {}
     enum CodingKeys: String, CodingKey { case demoDay, students, profiles, relationships, assignments, sessions, results, subscriptions, definitions }
     public init(from decoder: Decoder) throws {
@@ -260,6 +283,13 @@ public struct AppData: Codable, ReppySendable {
     }
 }
 public enum ReppyDate {
+    public static func format(_ date: Date, pattern: String, zone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ru_RU")
+        formatter.timeZone = zone
+        formatter.dateFormat = pattern
+        return formatter.string(from: date)
+    }
     public static func timestamp(_ date: Date = Date()) -> String { ISO8601DateFormatter().string(from: date) }
     public static func parse(_ value: String) -> Date? {
         let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

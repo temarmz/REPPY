@@ -40,7 +40,7 @@ struct ExercisePickerScreen: View {
             if store.isTrainer {
                 ReppyButton(title: "Создать своё упражнение", icon: "plus") { createDefinition = true }
             }
-            let definitions = store.data.definitions.filter { definition in
+            let definitions = store.data.selectableDefinitions.filter { definition in
                 definition.matchesSearch(search) && (muscle == "Все" || definition.muscle_groups.contains(muscle) || definition.primary_muscle == muscle)
             }.sorted(by: ExerciseDefinition.ordered)
             if definitions.isEmpty { ReppyEmpty(title: "Ничего не найдено", message: "Измени поиск или выбери другую мышечную группу.") }
@@ -72,7 +72,7 @@ struct ExerciseLibraryScreen: View {
             ReppySearch(text: $search)
             ReppyPicker(title: "Мышечная группа", selection: $muscle) { Text("Все").tag("Все"); ForEach(reppyMuscles, id: \.self) { Text($0).tag($0) } }
             ReppyLink(title: "Создать упражнение", icon: "plus") { DefinitionFormScreen(seedName: search, seedMuscle: muscle) }
-            let definitions = store.data.definitions.filter { $0.matchesSearch(search) && (muscle == "Все" || $0.muscle_groups.contains(muscle) || $0.primary_muscle == muscle) }.sorted(by: ExerciseDefinition.ordered)
+            let definitions = store.data.selectableDefinitions.filter { $0.matchesSearch(search) && (muscle == "Все" || $0.muscle_groups.contains(muscle) || $0.primary_muscle == muscle) }.sorted(by: ExerciseDefinition.ordered)
             if definitions.isEmpty {
                 ReppyEmpty(title: search.isEmpty ? "Библиотека пока пуста" : "Ничего не найдено", message: search.isEmpty ? "Создай первое упражнение, чтобы использовать его в тренировках." : "Измени название в поиске или создай своё упражнение.")
             }
@@ -120,7 +120,7 @@ struct DefinitionFormScreen: View {
     }
     private var draftKey: String { "definition:\(original?.id ?? "new")" }
     var body: some View {
-        let errors = ReppyValidation.definitionErrors(definition, definitions: store.data.definitions)
+        let errors = ReppyValidation.definitionErrors(definition, definitions: store.data.selectableDefinitions)
         let nameError = touchedName || !name.isEmpty ? errors.first { $0.field == .name }?.message : nil
         let equipmentError = errors.first { $0.field == .equipment }?.message
         let groupsError = touchedGroups || (touchedName && !name.isEmpty) ? errors.first { $0.field == .muscles }?.message : nil

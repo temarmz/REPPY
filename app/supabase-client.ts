@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createBoundedFetch } from './bounded-fetch';
+import { guardEmailSessions } from './email-session';
 
 type PublicSupabaseConfig = {
   url: string;
@@ -24,7 +25,7 @@ export function getSupabaseClient() {
   if (!supabaseConfig) return null;
   if (!browserClient) {
     browserClient = createClient(supabaseConfig.url, supabaseConfig.publishableKey, {
-      global: { fetch: createBoundedFetch() },
+      global: { fetch: guardEmailSessions(createBoundedFetch()) },
       auth: {
         flowType: 'pkce',
         persistSession: true,
@@ -35,3 +36,5 @@ export function getSupabaseClient() {
   }
   return browserClient;
 }
+
+export const phoneAuthEnabled = env.VITE_PHONE_AUTH_ENABLED === 'true';

@@ -52,6 +52,8 @@ export type Workout = {
 
 export type Assignment = {
   id: string;
+  revision?: number;
+  timezone?: string;
   relationshipId?: string;
   trainerName?: string;
   studentId: string;
@@ -79,6 +81,7 @@ export type SetResult = {
 
 export type WorkoutSession = {
   id: string;
+  revision?: number;
   assignmentId: string;
   studentId: string;
   workoutSnapshot: Workout;
@@ -115,6 +118,7 @@ export type SubscriptionEntry = {
 
 export type DemoState = {
   schemaVersion: 7;
+  activeWorkoutsOnly?: boolean;
   loggedIn: boolean;
   role: Role;
   activeStudentId: string;
@@ -736,7 +740,7 @@ export function createWorkoutSession(
   now = new Date().toISOString(),
 ): WorkoutSession {
   return {
-    id: makeId('session'),
+    id: crypto.randomUUID(),
     assignmentId: assignment.id,
     studentId: assignment.studentId,
     workoutSnapshot: cloneWorkout(workout),
@@ -806,6 +810,11 @@ export function workoutFromSession(session: WorkoutSession): Workout {
       return withExerciseSetPlans(exercise, plans);
     }),
   };
+}
+
+export function workoutForRepeat(data: DemoState, assignment: Assignment) {
+  const completed = data.sessions.find(session => session.assignmentId === assignment.id && session.completedAt);
+  return completed ? workoutFromSession(completed) : findAssignmentWorkout(data, assignment);
 }
 
 export function repeatAssignment(

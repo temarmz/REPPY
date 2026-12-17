@@ -39,6 +39,8 @@ async function signIn(email) {
 
 test('trainer invitation, student registration and workout lifecycle obey RLS', async (t) => {
   assert.ok(url && anonKey && serviceRoleKey, 'Supabase integration environment is required');
+  assert.ok(['127.0.0.1', 'localhost', 'host.docker.internal'].includes(new URL(url).hostname)
+    || new URL(url).origin === 'https://nueevatykajichtakdnc.supabase.co', 'Only local Supabase or reppy-preview-ci');
 
   const admin = client(serviceRoleKey);
   const suffix = crypto.randomUUID();

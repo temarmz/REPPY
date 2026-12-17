@@ -1,13 +1,11 @@
 import { ListRow, Badge } from './ui/patterns';
-import { Page, Section, Paragraph, Box, Heading, Output, Inline } from './ui/elements';
+import { Page, Section, Form, Paragraph, Box, Heading, Output, Inline } from './ui/elements';
 import { useEffect, useState } from 'react';
 import {
   dateKey,
-  findAssignmentWorkout,
   getExerciseSetPlans,
   makeId,
-  workoutFromSession,
-  type Assignment,
+  workoutForRepeat,
   type DemoState,
   type Student,
   type Workout,
@@ -15,17 +13,13 @@ import {
 import Icon from './ui/icon';
 import EmptyState from './ui/empty-state';
 import { ActionButton, FormError, TextField, Button } from './ui/controls';
-import { go } from './navigation';
+import { go, RELEASE_ROUTE_STATE_EVENT, useRoutePath } from './navigation';
 import PageHeader from './route-page-header';
 import { assignmentScheduleLabel, assignmentSortValue, formatScheduleDay } from './schedule-display';
 import { clearUiDraft, loadUiDraft, saveUiDraft } from './ui-persistence';
+import { invitationUrl } from './telegram-login';
 
 const COPY = { createWorkout: 'Создать тренировку' };
-
-function workoutForRepeat(data: DemoState, assignment: Assignment) {
-  const completedSession = data.sessions.find((session) => session.assignmentId === assignment.id && session.completedAt);
-  return completedSession ? workoutFromSession(completedSession) : findAssignmentWorkout(data, assignment);
-}
 
 function exercisePreview(workout?: Workout, withPlan = false) {
   if (!workout?.exercises.length) return 'Упражнения не добавлены';
@@ -44,6 +38,7 @@ export function InviteStudent({
   onInvite?: (name: string, studentId?: string) => Promise<{ student: Student; token: string; expiresAt: string }>;
   existing?: Student;
 }) {
+  const route = useRoutePath();
   const draftKey = `invite-student:${draftIdentity}:${existing?.id ?? 'new'}`;
   const [name, setName] = useState(() => {
     const draft = loadUiDraft(draftKey);
@@ -55,7 +50,7 @@ export function InviteStudent({
   const [error, setError] = useState('');
   const inviteUrl = created && typeof window !== 'undefined'
     ? created.token
-      ? `${window.location.origin}${window.location.pathname}#/invite/${encodeURIComponent(created.token)}`
+      ? invitationUrl(created.token)
       : `${window.location.origin}${window.location.pathname}#/invite/${created.student.id}/${encodeURIComponent(created.student.name)}`
     : '';
 
@@ -65,6 +60,7 @@ export function InviteStudent({
   }, [created, draftKey, name]);
 
   const create = async () => {
+    if (busy) return;
     const clean = name.trim();
     if (Array.from(clean).length < 2 || Array.from(clean).length > 120) {
       setError('Укажи имя длиной от 2 до 120 символов.');
@@ -74,13 +70,14 @@ export function InviteStudent({
     setError('');
     try {
       if (onInvite) {
-        const invitation = await onInvite(clean, existing?.id);
-        setCreated(invitation);
-        return;
+        setCreated(await onInvite(clean, existing?.id));
+      } else {
+        const student: Student = existing ?? { id: makeId('student'), name: clean, status: 'invited', color: 'orange' };
+        if (!existing) onCreate(student);
+        setCreated({ student });
       }
-      const student: Student = existing ?? { id: makeId('student'), name: clean, status: 'invited', color: 'orange' };
-      if (!existing) onCreate(student);
-      setCreated({ student });
+      // Never restore a previous student's link when opening a fresh invitation.
+      window.dispatchEvent(new CustomEvent(RELEASE_ROUTE_STATE_EVENT, { detail: route }));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Не удалось создать приглашение.');
     } finally {
@@ -88,7 +85,21 @@ export function InviteStudent({
     }
   };
 
+  const share = async () => {
+    setError('');
+    if (!navigator.share) {
+      setError('На этом устройстве отправка недоступна. Скопируй ссылку и отправь ученику.');
+      return;
+    }
+    try {
+      await navigator.share({ title: 'Приглашение в REPPY', url: inviteUrl });
+    } catch (reason) {
+      if (!(reason instanceof Error && reason.name === 'AbortError')) setError('Не удалось поделиться. Скопируй ссылку и отправь ученику.');
+    }
+  };
+
   const copy = async () => {
+    setError('');
     try {
       await navigator.clipboard.writeText(inviteUrl);
       setCopied(true);
@@ -102,20 +113,20 @@ export function InviteStudent({
     <Page className="content-page narrow-page">
       <PageHeader back="/trainer/clients" eyebrow="Новый участник команды" title={created ? 'ССЫЛКА ГОТОВА' : 'ПРИГЛАСИТЬ УЧЕНИКА'} />
       {!created ? (
-        <Section className="form-card">
-          <TextField id="student-name" label="Имя ученика" value={name} onChange={(event) => setName(event.target.value)} placeholder="Например, Сергей" autoFocus />
-          <Paragraph className="field-hint">{existing ? 'Новая ссылка заменит предыдущую. Отправь её ученику — она подойдёт и для существующего аккаунта REPPY.' : 'Мы добавим ученика в список со статусом «Ожидает подключения».'}</Paragraph>
+        <Form className="form-card" onSubmit={event => { event.preventDefault(); void create(); }}>
+          <TextField id="student-name" label="Имя ученика" readOnly={Boolean(existing)} disabled={busy} maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="Например, Сергей" autoFocus />
+          <Paragraph className="field-hint">{existing ? 'Новая ссылка заменит предыдущую. Отправь её ученику — она подойдёт и для существующего аккаунта REPPY.' : 'Добавим ученика в список со статусом «Ожидает подключения».'}</Paragraph>
           {error && <FormError>{error}</FormError>}
-          <ActionButton icon="arrow-right" disabled={busy || !name.trim()} onClick={() => void create()}>{busy ? 'Создаём…' : 'Продолжить'}</ActionButton>
-        </Section>
+          <ActionButton icon="arrow-right" disabled={busy || !name.trim()} type="submit">{busy ? 'Создаём…' : 'Создать ссылку'}</ActionButton>
+        </Form>
       ) : (
         <Section className="invite-ready">
-          <Box className="success-mark"><Icon name="users" /></Box>
           <Heading>{created.student.name} почти в команде</Heading>
-          <Paragraph>Отправь эту одноразовую ссылку ученику{created.expiresAt ? ` — она действует до ${new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long', timeStyle: 'short' }).format(new Date(created.expiresAt))}` : ''}.</Paragraph>
+          <Paragraph>Отправь эту одноразовую ссылку ученику{created.expiresAt ? ` — она действует 48 часов, до ${new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long', timeStyle: 'short' }).format(new Date(created.expiresAt))}` : ''}.</Paragraph>
           <Output>{inviteUrl}</Output>
           {error && <FormError>{error}</FormError>}
-          <ActionButton icon={copied ? 'check' : 'copy'} onClick={copy}>{copied ? 'Ссылка скопирована' : 'Скопировать ссылку'}</ActionButton>
+          <ActionButton icon="arrow-up-right" onClick={share}>Поделиться</ActionButton>
+          <ActionButton variant="secondary" icon={copied ? 'check' : 'copy'} onClick={copy}>{copied ? 'Ссылка скопирована' : 'Скопировать ссылку'}</ActionButton>
           <ActionButton variant="secondary" icon="check" onClick={() => go('/trainer/clients')}>Готово</ActionButton>
         </Section>
       )}

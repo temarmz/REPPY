@@ -62,6 +62,7 @@ private final class SnapshotTestServer {
             "/rest/v1/assignments": json(data.assignments), "/rest/v1/workout_sessions": json(data.sessions),
             "/rest/v1/set_results": json(data.results), "/rest/v1/exercise_definitions": json(data.definitions),
             "/rest/v1/rpc/get_trainer_subscription_entries": json(data.subscriptions),
+            "/rest/v1/subscription_entries": json(data.subscriptions),
         ]
         self.onFirstRequest = onFirstRequest
     }
@@ -147,6 +148,52 @@ private final class NotesTestServer {
 }
 
 @MainActor final class NativeAccountTests: XCTestCase {
+    func testCatalogRefreshPreservesSnapshotsRepeatsAndProgressForBothRoles() async throws {
+        let (store, notes, account, transport) = try fixture(NotesTestServer())
+        defer { cleanup(notes, account, transport) }
+        let loader = AppSnapshotLoader(api: try XCTUnwrap(store.api))
+        var sample = try nativeSnapshotFixture()
+        let old = try XCTUnwrap(sample.sessions.first { $0.completed_at != nil && $0.workout_snapshot.exercises.count > 1 })
+        let assignment = try XCTUnwrap(sample.assignments.first { $0.id == old.assignment_id })
+        let squat = old.workout_snapshot.exercises[0], archived = old.workout_snapshot.exercises[1]
+        let actual = try XCTUnwrap(sample.sessionResults(old.id).first { $0.exercise_instance_id == squat.id && $0.set_number == 1 })
+        let index = try XCTUnwrap(sample.definitions.firstIndex { $0.id == squat.exerciseId })
+        sample.definitions[index].name = "Приседания со штангой"
+        let later = try XCTUnwrap(sample.sessions.firstIndex {
+            $0.id != old.id && $0.completed_at != nil && $0.workout_snapshot.exercises.first?.exerciseId == squat.exerciseId
+        })
+        sample.sessions[later].workout_snapshot.exercises[0].name = sample.definitions[index].name
+        sample.definitions.removeAll { $0.id == archived.exerciseId }
+        let server = try SnapshotTestServer(data: sample) {}
+        server.release()
+        NativeHTTPStub.configure { stub in
+            if let url = stub.request.url, url.lastPathComponent == "exercise_definitions" {
+                let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+                XCTAssertEqual(query?.first { $0.name == "archived_at" }?.value, "is.null")
+            }
+            server.handle(stub)
+        }
+        for role in [Role.trainer, .student] {
+            let data = try await loader.data(for: role)
+            XCTAssertEqual(data.selectableDefinitions.first { $0.id == squat.exerciseId }?.name, "Приседания со штангой")
+            XCTAssertFalse(data.selectableDefinitions.contains { $0.id == archived.exerciseId })
+            let plan = try XCTUnwrap(data.assignments.first { $0.id == assignment.id })
+            let session = try XCTUnwrap(data.session(for: plan.id))
+            XCTAssertEqual(plan.workout_snapshot, assignment.workout_snapshot)
+            XCTAssertEqual(session.workout_snapshot, old.workout_snapshot)
+            let repeatPlan = WorkoutExecution.planFromActual(sessionID: session.id, workout: session.workout_snapshot,
+                                                             results: data.sessionResults(session.id)).repeated()
+            XCTAssertEqual(repeatPlan.exercises.map(\.exerciseId), old.workout_snapshot.exercises.map(\.exerciseId))
+            XCTAssertEqual(repeatPlan.exercises.map(\.name), old.workout_snapshot.exercises.map(\.name))
+            XCTAssertEqual(repeatPlan.exercises[0].plannedSets.first, SetPlan(targetReps: actual.actual_reps, targetWeight: actual.actual_weight))
+            XCTAssertFalse(repeatPlan.exercises[1].plannedSets.isEmpty)
+            let groups = ExerciseProgress.collect(data: data, relationshipID: plan.relationship_id)
+            let points = try XCTUnwrap(groups.first { $0.id == squat.progressKey }?.points)
+            XCTAssertEqual(Set(points.map { $0.exercise.name }), [squat.name, "Приседания со штангой"])
+            XCTAssertTrue(groups.contains { $0.id == archived.progressKey })
+        }
+    }
+
     func testWebRevisionOnlyDiscardsAnIdenticalDraft() throws {
         let data = try nativeSnapshotFixture()
         var session = try XCTUnwrap(data.sessions.first { data.sessionResults($0.id).count > 1 })
@@ -161,6 +208,384 @@ private final class NotesTestServer {
         draft.results = results
         draft.workout.name += "!"
         XCTAssertFalse(draft.matches(session, results: results))
+    }
+
+    private func emailStore(vault: MemorySessionVault) -> AppStore {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [NativeHTTPStub.self]
+        let transport = URLSession(configuration: config)
+        addTeardownBlock { transport.invalidateAndCancel(); NativeHTTPStub.configure(nil) }
+        return AppStore(configuration: AppConfiguration(url: URL(string: "https://native-tests.supabase.co")!, key: "sb_publishable_test"),
+                        transport: transport, vault: vault, observeChanges: false)
+    }
+
+    func testOnlyConfirmedVerificationFailuresRejectCode() async throws {
+        let vault = MemorySessionVault()
+        let store = emailStore(vault: vault)
+        let api = try XCTUnwrap(store.api)
+        let email = "test@example.com"
+        let unknown = "Не удалось проверить код. Попробуй ещё раз."
+        let invalid = "Код неверный или устарел. Проверь цифры или запроси новый код."
+        for (status, payload, expected) in [
+            (403, ["code": "otp_expired"], invalid),
+            (400, ["error_code": "otp_expired"], invalid),
+            (400, ["error": "validation_failed"], unknown),
+            (403, ["message": "forbidden"], unknown),
+            (200, ["message": "malformed"], unknown),
+            (502, ["code": "otp_expired"], "Сервер REPPY временно недоступен. Попробуй ещё раз позже.")
+        ] {
+            NativeHTTPStub.configure { $0.respond(payload, status: status) }
+            do { try await api.verifyEmail(email, code: "123456", intent: .login); XCTFail("Expected failure") }
+            catch { XCTAssertEqual(EmailAuthError.message(for: error, verifying: true, intent: .login), expected) }
+            XCTAssertNil(vault.session)
+        }
+        try api.accept(session("legacy"))
+        NativeHTTPStub.configure { $0.respond(["error": "invalid_code"], status: 400) }
+        do { _ = try await api.linkEmail(email, code: "123456"); XCTFail("Expected invalid code") }
+        catch EmailAuthError.invalidCode { }
+        NativeHTTPStub.configure { $0.respond(["error": "unavailable"], status: 503) }
+        do { _ = try await api.linkEmail(email, code: "123456"); XCTFail("Expected service error") }
+        catch EmailAuthError.service { }
+        XCTAssertEqual(vault.session?.user.id, "legacy")
+    }
+
+    func testInvitationFailuresAllowRetryWithoutReplacingValidLink() async throws {
+        let vault = MemorySessionVault()
+        let store = emailStore(vault: vault)
+        let api = try XCTUnwrap(store.api)
+        let token = String(repeating: "a", count: 64)
+        await store.bootstrap()
+        try api.accept(session("student"))
+        store.profile = Profile(id: "student", role: .student, display_name: "Анна Петрова")
+        store.openInvitation(token)
+        for failure in [URLError(.cannotFindHost), URLError(.dnsLookupFailed), URLError(.networkConnectionLost)] {
+            NativeHTTPStub.configure { $0.fail(failure) }
+            await store.acceptPendingInvitation()
+            XCTAssertEqual(store.error, APIError.connectionMessage(for: failure))
+            XCTAssertEqual(store.invitationToken, token)
+            XCTAssertEqual(vault.session?.pendingInvitation, token)
+        }
+        let expired = "Invitation is not available: expired"
+        NativeHTTPStub.configure { $0.respond(["message": expired], status: 503) }
+        do {
+            let _: [String: String] = try await api.rpc("get_student_invitation_preview", ["p_token": token], authenticated: false)
+            XCTFail("Expected service error")
+        } catch {
+            XCTAssertEqual(InvitationFailure.classify(error).message, "Сервер REPPY временно недоступен. Попробуй ещё раз позже.")
+        }
+        await store.acceptPendingInvitation()
+        XCTAssertEqual(store.error, EmailAuthError.service.localizedDescription)
+        XCTAssertEqual(store.invitationToken, token)
+        NativeHTTPStub.configure { $0.respond(["message": expired], status: 400) }
+        await store.acceptPendingInvitation()
+        XCTAssertTrue(store.error?.contains("новую ссылку") == true)
+        for reason in ["used", "expired", "invalid", "revoked"] {
+            XCTAssertFalse(InvitationFailure.classify(APIError.message("Invitation is not available: " + reason)).canRetry)
+        }
+        XCTAssertTrue(InvitationFailure.classify(URLError(.cannotFindHost)).canRetry)
+        XCTAssertTrue(InvitationFailure.classify(EmailAuthError.service).canRetry)
+        XCTAssertEqual(InvitationFailure.classify(APIError.invalidResponse).message, "Не удалось проверить приглашение. Попробуй ещё раз.")
+        XCTAssertEqual(InvitationFailure.classify(APIError.message("Invitation is not available: used")).message,
+                       "Это приглашение уже использовано. Войди в свой аккаунт.")
+    }
+
+    func testEmailSignInDoesNotEnrollOrTrustUnconfirmedAddress() async throws {
+        let vault = MemorySessionVault()
+        let store = emailStore(vault: vault)
+        let api = try XCTUnwrap(store.api)
+        let email = "coach@example.com"
+        NativeHTTPStub.configure { stub in
+            switch stub.request.url?.path {
+            case "/auth/v1/otp":
+                let body = stub.body
+                XCTAssertEqual(body["create_user"] as? Bool, false)
+                XCTAssertEqual(body["email"] as? String, email)
+                stub.respond([:])
+            case "/auth/v1/verify":
+                let body = stub.body
+                XCTAssertEqual(body["type"] as? String, "email")
+                let verified = body["token"] as? String == "123456"
+                stub.respond(["access_token": "ok", "refresh_token": "r", "user": [
+                    "id": "test", "email": email, "email_confirmed_at": verified ? "today" : ""]])
+            case "/rest/v1/profiles": stub.respond([])
+            default: XCTFail("Login must not create a profile"); stub.fail(URLError(.unsupportedURL))
+            }
+        }
+        try await api.sendEmail(email, intent: .login)
+        try await api.sendEmail(email, intent: .student(token: String(repeating: "a", count: 64), name: nil))
+        do { try await api.verifyEmail(email, code: "111111", intent: .login); XCTFail("Unconfirmed email") }
+        catch EmailAuthError.identity { }
+        XCTAssertNil(vault.session)
+        try await api.verifyEmail(email, code: "123456", intent: .login)
+        try await store.resumeVerifiedSession()
+        XCTAssertTrue(store.needsProfile)
+        XCTAssertNil(store.profile)
+        XCTAssertNil(vault.session?.pendingTrainerName)
+    }
+
+    func testEmailTrainerRegistrationRecoversLostResponseByReadingProfile() async throws {
+        let vault = MemorySessionVault()
+        let store = emailStore(vault: vault)
+        let api = try XCTUnwrap(store.api)
+        let email = "coach@example.com", name = "Тренер Иван"
+        let intent = EmailIntent.trainer(name: name)
+        NativeHTTPStub.configure { stub in
+            switch stub.request.url?.path {
+            case "/auth/v1/otp":
+                XCTAssertEqual(stub.body["create_user"] as? Bool, true)
+                stub.respond([:])
+            case "/auth/v1/verify":
+                stub.respond(["access_token": "ok", "refresh_token": "r", "user": [
+                    "id": "coach", "email": email, "email_confirmed_at": "today"]])
+            case "/rest/v1/profiles": stub.respond([])
+            case "/rest/v1/rpc/register_email_trainer":
+                XCTAssertEqual(stub.body["p_display_name"] as? String, name)
+                stub.fail(URLError(.networkConnectionLost))
+            default: XCTFail("Unexpected request"); stub.fail(URLError(.unsupportedURL))
+            }
+        }
+        try await api.sendEmail(email, intent: intent)
+        try await api.verifyEmail(email, code: "123456", intent: intent)
+        do { try await store.resumeVerifiedSession(); XCTFail("Expected lost response") } catch is URLError { }
+        XCTAssertEqual(vault.session?.pendingTrainerName, name)
+        NativeHTTPStub.configure { stub in
+            XCTAssertEqual(stub.request.httpMethod, "GET")
+            if stub.request.url?.path == "/rest/v1/profiles" {
+                stub.respond([["id": "coach", "role": "trainer", "display_name": name]])
+            } else { stub.respond([]) }
+        }
+        let reopened = emailStore(vault: vault)
+        await reopened.bootstrap()
+        XCTAssertEqual(reopened.profile?.role, .trainer)
+        XCTAssertNil(vault.session?.pendingTrainerName)
+    }
+
+    func testEmailInvitationWaitsForExplicitAcceptanceAfterRestart() async throws {
+        let vault = MemorySessionVault()
+        let store = emailStore(vault: vault)
+        let api = try XCTUnwrap(store.api)
+        let email = "student@example.com", token = String(repeating: "b", count: 64), name = "Анна Петрова"
+        let intent = EmailIntent.student(token: token, name: name)
+        NativeHTTPStub.configure { stub in
+            switch stub.request.url?.path {
+            case "/auth/v1/otp":
+                XCTAssertEqual(stub.body["create_user"] as? Bool, true)
+                stub.respond([:])
+            case "/auth/v1/verify":
+                stub.respond(["access_token": "ok", "refresh_token": "r", "user": [
+                    "id": "student", "email": email, "email_confirmed_at": "today"]])
+            case "/rest/v1/profiles": stub.respond([])
+            default: XCTFail("Unexpected request before acceptance"); stub.fail(URLError(.unsupportedURL))
+            }
+        }
+        try await api.sendEmail(email, intent: intent)
+        try await api.verifyEmail(email, code: "123456", intent: intent)
+        let reopened = emailStore(vault: vault)
+        await reopened.bootstrap()
+        XCTAssertTrue(reopened.needsProfile)
+        XCTAssertEqual(reopened.invitationToken, token)
+        XCTAssertEqual(vault.session?.pendingStudentName, name)
+        NativeHTTPStub.configure { stub in
+            switch stub.request.url?.path {
+            case "/rest/v1/rpc/accept_student_invitation":
+                let body = stub.body
+                XCTAssertEqual(body["p_token"] as? String, token)
+                XCTAssertEqual(body["p_display_name"] as? String, name)
+                stub.respond([:])
+            case "/rest/v1/profiles": stub.respond([["id": "student", "role": "student", "display_name": name]])
+            default: XCTAssertEqual(stub.request.httpMethod, "GET"); stub.respond([])
+            }
+        }
+        await reopened.acceptPendingInvitation()
+        XCTAssertEqual(reopened.profile?.role, .student)
+        XCTAssertNil(vault.session?.pendingStudentName)
+        XCTAssertNil(vault.session?.pendingInvitation)
+    }
+
+    func testEmailExistingStudentKeepsNameAndTrainerCannotAccept() async throws {
+        let vault = MemorySessionVault()
+        let store = emailStore(vault: vault)
+        let api = try XCTUnwrap(store.api)
+        var account = session("member")
+        account.user.email = "student@example.com"
+        account.user.email_confirmed_at = "today"
+        try api.accept(account)
+        store.profile = Profile(id: "member", role: .trainer, display_name: "Анна Петрова")
+        let token = String(repeating: "a", count: 64)
+        store.openInvitation(token)
+        NativeHTTPStub.configure { stub in
+            XCTFail("Trainers cannot accept")
+            stub.fail(URLError(.unsupportedURL))
+        }
+        await store.acceptPendingInvitation()
+        XCTAssertNotNil(store.error)
+        XCTAssertEqual(store.invitationToken, token)
+        store.profile?.role = .student
+        NativeHTTPStub.configure { stub in
+            if stub.request.url?.path == "/rest/v1/rpc/accept_student_invitation" {
+                let body = stub.body
+                XCTAssertEqual(body["p_token"] as? String, token)
+                XCTAssertNil(body["p_display_name"])
+                stub.respond([:])
+            } else { XCTAssertEqual(stub.request.httpMethod, "GET"); stub.respond([]) }
+        }
+        await store.acceptPendingInvitation(displayName: "Другое имя")
+        XCTAssertNil(store.error)
+        XCTAssertEqual(store.profile?.display_name, "Анна Петрова")
+        XCTAssertNil(vault.session?.pendingInvitation)
+    }
+
+    func testEmailPromptRequiresMatchingOnlineAccountWithoutInvitation() throws {
+        let store = emailStore(vault: MemorySessionVault())
+        let api = try XCTUnwrap(store.api)
+        try api.accept(session("legacy"))
+        XCTAssertNil(store.emailPromptAccount)
+        store.profile = Profile(id: "legacy", role: .trainer, display_name: "Тренер")
+        XCTAssertEqual(store.emailPromptAccount, "legacy")
+        store.networkAvailable = false
+        XCTAssertNil(store.emailPromptAccount)
+        store.networkAvailable = true
+        store.isDemo = true
+        XCTAssertNil(store.emailPromptAccount)
+        store.isDemo = false
+        store.invitation = "waiting"
+        XCTAssertNil(store.emailPromptAccount)
+        store.invitation = ""
+        store.profile = Profile(id: "student", role: .student, display_name: "Ученик")
+        XCTAssertNil(store.emailPromptAccount)
+        var current = session("student")
+        current.user.email = "test@users.reppy.invalid"
+        try api.accept(current)
+        XCTAssertEqual(store.emailPromptAccount, "student")
+        current.user.email = "test@example.com"
+        try api.accept(current)
+        XCTAssertNil(store.emailPromptAccount)
+        current.user.email_confirmed_at = "today"
+        try api.accept(current)
+        XCTAssertNil(store.emailPromptAccount)
+    }
+
+    func testEmailLinkRateLimitAndConflictKeepSession() async throws {
+        let vault = MemorySessionVault()
+        let store = emailStore(vault: vault)
+        let api = try XCTUnwrap(store.api)
+        try api.accept(session("legacy"))
+        NativeHTTPStub.configure { $0.respond(["error": "rate_limited", "retryAfterSeconds": 90], status: 429) }
+        do { _ = try await api.linkEmail("test@example.com"); XCTFail("Expected cooldown") }
+        catch EmailAuthError.rateLimited(let seconds) { XCTAssertEqual(seconds, 90) }
+        NativeHTTPStub.configure { $0.respond(["error": "email_unavailable"], status: 409) }
+        do { _ = try await api.linkEmail("test@example.com"); XCTFail("Expected conflict") }
+        catch EmailAuthError.unavailable { }
+        XCTAssertEqual(vault.session?.user.id, "legacy")
+        XCTAssertNil(vault.session?.user.confirmedEmail)
+    }
+
+    func testEmailLinkUsesOldSessionAndCannotReplaceAccount() async throws {
+        let vault = MemorySessionVault()
+        let store = emailStore(vault: vault)
+        let api = try XCTUnwrap(store.api)
+        let email = "student@example.com"
+        try api.accept(session("student"))
+        NativeHTTPStub.configure { stub in
+            XCTAssertEqual(stub.request.url?.path, "/functions/v1/link-email")
+            XCTAssertEqual(stub.request.value(forHTTPHeaderField: "Authorization"), "Bearer test-access-student")
+            XCTAssertEqual(stub.body["email"] as? String, email)
+            stub.respond(["status": "sent"])
+        }
+        let linked = try await api.linkEmail(email)
+        XCTAssertFalse(linked)
+        for id in ["other", "student"] {
+            NativeHTTPStub.configure { stub in
+                switch stub.request.url?.path {
+                case "/functions/v1/link-email":
+                    XCTAssertEqual(stub.body["code"] as? String, "123456")
+                    stub.respond(["status": "linked"])
+                case "/auth/v1/token":
+                    stub.respond(["access_token": "new", "refresh_token": "r", "user": [
+                        "id": id, "email": email, "email_confirmed_at": "today"]])
+                default: XCTFail("Unexpected request"); stub.fail(URLError(.unsupportedURL))
+                }
+            }
+            if id == "other" {
+                do { _ = try await api.linkEmail(email, code: "123456"); XCTFail("Changed account") }
+                catch APIError.invalidResponse { }
+                XCTAssertNil(vault.session?.user.confirmedEmail)
+                XCTAssertEqual(vault.session?.user.id, "student")
+            } else {
+                let success = try await api.linkEmail(email, code: "123456")
+                XCTAssertTrue(success)
+                XCTAssertEqual(vault.session?.user.confirmedEmail, email)
+                XCTAssertEqual(vault.session?.user.id, "student")
+            }
+        }
+    }
+
+    func testPhoneLoginAndInvitationRequireSeparateConfirmation() async throws {
+        let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [NativeHTTPStub.self]
+        let transport = URLSession(configuration: configuration); defer { transport.invalidateAndCancel(); NativeHTTPStub.configure(nil) }
+        let vault = MemorySessionVault()
+        let store = AppStore(configuration: AppConfiguration(url: URL(string: "https://native-tests.supabase.co")!, key: "sb_publishable_test"), transport: transport, vault: vault, observeChanges: false)
+        let api = try XCTUnwrap(store.api)
+        let phone = "+79123456789", token = String(repeating: "a", count: 64)
+        NativeHTTPStub.configure { stub in
+            switch stub.request.url?.path {
+            case "/auth/v1/otp":
+                XCTAssertEqual(stub.body["create_user"] as? Bool, false)
+                XCTAssertEqual(stub.body["phone"] as? String, phone)
+                stub.respond([:])
+            case "/auth/v1/verify":
+                XCTAssertEqual(stub.body["type"] as? String, "sms")
+                stub.respond(["access_token": "ok", "refresh_token": "r", "user": ["id": "student", "phone": "79123456789", "phone_confirmed_at": "today"]])
+            case "/rest/v1/profiles": stub.respond([])
+            default: XCTFail("Unexpected request before confirmation"); stub.fail(URLError(.unsupportedURL))
+            }
+        }
+        try await api.sendSMS(phone: phone, linking: false, create: false)
+        store.invitation = token
+        try await api.verifySMS(phone: phone, code: "012345", linking: false, invitation: token)
+        try await store.resumeVerifiedSession()
+        XCTAssertEqual(vault.session?.pendingInvitation, token)
+        XCTAssertTrue(store.needsProfile)
+        let accepted = expectation(description: "explicit acceptance")
+        NativeHTTPStub.configure { stub in
+            XCTAssertEqual(stub.request.url?.path, "/rest/v1/rpc/accept_student_invitation")
+            XCTAssertEqual(stub.body["p_token"] as? String, token)
+            accepted.fulfill()
+            stub.respond(["message": "expired"], status: 400)
+        }
+        await store.acceptPendingInvitation()
+        await fulfillment(of: [accepted], timeout: 2)
+        XCTAssertNotNil(store.error)
+        XCTAssertEqual(store.invitation, token)
+        XCTAssertEqual(vault.session?.pendingInvitation, token)
+    }
+
+    func testPhoneLinkCannotReplaceAccount() async throws {
+        let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [NativeHTTPStub.self]
+        let transport = URLSession(configuration: configuration); defer { transport.invalidateAndCancel(); NativeHTTPStub.configure(nil) }
+        let vault = MemorySessionVault()
+        let api = SupabaseAPI(configuration: AppConfiguration(url: URL(string: "https://native-tests.supabase.co")!, key: "sb_publishable_test"), transport: transport, vault: vault)
+        try api.accept(session("trainer"))
+        let phone = "+79123456789"
+        NativeHTTPStub.configure { stub in
+            if stub.request.url?.path == "/auth/v1/user" {
+                XCTAssertEqual(stub.request.httpMethod, "PUT")
+                XCTAssertEqual(stub.request.value(forHTTPHeaderField: "Authorization"), "Bearer test-access-trainer")
+                stub.respond([:]); return
+            }
+            XCTAssertEqual(stub.body["type"] as? String, "phone_change")
+            if stub.body["token"] as? String == "000000" { stub.respond(["error": "invalid"], status: 403); return }
+            let id = stub.body["token"] as? String == "123456" ? "other" : "trainer"
+            stub.respond(["access_token": "next", "refresh_token": "r", "user": ["id": id, "phone": phone, "phone_confirmed_at": "today"]])
+        }
+        try await api.sendSMS(phone: phone, linking: true, create: false)
+        for code in ["000000", "123456"] {
+            do { try await api.verifySMS(phone: phone, code: code, linking: true, invitation: nil); XCTFail("Invalid verification accepted") } catch { }
+            XCTAssertEqual(vault.session?.access_token, "test-access-trainer")
+        }
+        try await api.verifySMS(phone: phone, code: "654321", linking: true, invitation: nil)
+        XCTAssertEqual(vault.session?.user.confirmedPhone, phone)
+        XCTAssertEqual(vault.session?.user.id, "trainer")
     }
 
     func testDiagnosticExportCorrelatesFailureWithoutLoggingPayloadOrToken() async throws {
@@ -219,6 +644,7 @@ private final class NotesTestServer {
     }
     private func cleanup(_ notes: NotesStore, _ account: String, _ transport: URLSession) {
         notes.stop(); transport.invalidateAndCancel(); NativeHTTPStub.configure(nil)
+        try? DraftStorage.remove(account: account, key: "active-workouts:native-tests.supabase.co")
         try? DraftStorage.remove(account: account, key: "personal-notes")
         try? DraftStorage.remove(account: account, key: "notes-range")
     }
@@ -283,6 +709,27 @@ private final class NotesTestServer {
         XCTAssertEqual(store.data.sessionResults(previous.id).sorted { $0.id < $1.id }, corrected.sorted { $0.id < $1.id })
         XCTAssertTrue(corrected[0].completed)
 
+        // Recreate the store and load the correction through the same HTTP
+        // snapshot reader used by history and the progress timeline.
+        let reopened = AppStore(configuration: store.api?.configuration, transport: transport, vault: MemorySessionVault(), observeChanges: false)
+        reopened.profile = store.profile
+        try reopened.api?.accept(session(account))
+        let snapshot = try SnapshotTestServer(data: store.data) {}
+        snapshot.release()
+        NativeHTTPStub.configure(snapshot.handle)
+        try await reopened.loadData()
+        let assignment = try XCTUnwrap(source.assignments.first { $0.id == previous.assignment_id })
+        let groups = reopened.progressGroups(relationshipIDs: [assignment.relationship_id])
+        let point = try XCTUnwrap(groups.flatMap(\.points).first { $0.id == previous.id && $0.results.contains(corrected[0]) })
+        XCTAssertEqual(point.session.completed_at, previous.completed_at)
+        XCTAssertEqual(reopened.data.session(for: assignment.id)?.completed_at, previous.completed_at)
+        XCTAssertEqual(reopened.data.sessionResults(previous.id).first { $0.id == corrected[0].id }, corrected[0])
+        NativeHTTPStub.configure { stub in
+            if stub.request.url?.path == "/rest/v1/rpc/save_session_progress" {
+                stub.respond(["code": "PT409"], status: 409)
+            } else { server.handle(stub) }
+        }
+
         // Divergent history and stale active editors must still report a conflict.
         var divergent = corrected
         WorkoutExecution.setActualAmount(38, result: &divergent[0], editingHistory: true)
@@ -298,6 +745,162 @@ private final class NotesTestServer {
         } catch { XCTAssertEqual(error as? APIError, .conflict) }
         XCTAssertEqual(store.data.sessions.first { $0.id == previous.id }?.completed_at, previous.completed_at)
         XCTAssertEqual(store.data.sessionResults(previous.id).sorted { $0.id < $1.id }, corrected.sorted { $0.id < $1.id })
+    }
+
+    func testOfflineLaunchRestoresOnlyActiveWorkoutAndRetainsDraftUntilAcknowledged() async throws {
+        let (store, notes, account, transport) = try fixture(NotesTestServer())
+        let sample = try nativeSnapshotFixture()
+        let assignment = try XCTUnwrap(sample.assignments.first { $0.status == "assigned" && !$0.workout_snapshot.exercises.isEmpty })
+        let original = WorkoutSession(id: "offline-workout", assignment_id: assignment.id, workout_snapshot: assignment.workout_snapshot,
+            recorded_by_role: .student, started_at: ReppyDate.timestamp(), completed_at: nil, mood: nil, comment: nil, charge_status: nil, revision: 3)
+        let results = WorkoutExecution.initialResults(sessionID: original.id, workout: original.workout_snapshot)
+        let key = "active:" + original.id
+        defer { try? DraftStorage.remove(account: account, key: key); cleanup(notes, account, transport) }
+        store.profile?.role = .student
+        store.data = sample
+        store.data.sessions.append(original)
+        store.data.results += results
+        NativeHTTPStub.configure { $0.fail(URLError(.notConnectedToInternet)) }
+        // A satisfied network path does not guarantee a reachable server.
+        let continued = try await store.startSession(assignment)
+        XCTAssertEqual(continued, original.id)
+        var workout = original.workout_snapshot
+        workout.exercises[0].plannedSets.append(SetPlan(targetReps: 12, targetWeight: 5))
+        var edited = WorkoutExecution.reconcile(sessionID: original.id, previous: original.workout_snapshot, proposed: workout, results: results)
+        edited.results[0].actual_reps = 33
+        try DraftStorage.save(SessionDraft(session: original, workout: workout, results: edited.results), account: account, key: key)
+
+        func launch(as id: String) async -> AppStore {
+            let vault = MemorySessionVault()
+            vault.session = session(id)
+            let next = AppStore(configuration: store.api?.configuration, transport: transport, vault: vault, observeChanges: false)
+            await next.bootstrap()
+            return next
+        }
+        let other = await launch(as: account + "-other")
+        XCTAssertNil(other.profile)
+        XCTAssertTrue(other.data.sessions.isEmpty)
+        XCTAssertNil(other.restoreDraft(key: key) as SessionDraft?)
+        NativeHTTPStub.configure { $0.respond(["message": "expired"], status: 401) }
+        let expired = await launch(as: account)
+        XCTAssertNil(expired.profile)
+        XCTAssertNil(expired.resumedWorkoutID)
+        NativeHTTPStub.configure { $0.fail(URLError(.notConnectedToInternet)) }
+        let recovered = await launch(as: account)
+        XCTAssertEqual(recovered.profile?.role, .student)
+        XCTAssertTrue(recovered.offlineWorkoutsOnly)
+        XCTAssertEqual(recovered.resumedWorkoutID, original.id)
+        XCTAssertEqual(recovered.data.sessions.map(\.id), [original.id])
+        XCTAssertEqual(recovered.data.assignments.map(\.id), [assignment.id])
+        XCTAssertTrue(recovered.data.students.isEmpty)
+        XCTAssertTrue(recovered.data.subscriptions.isEmpty)
+        XCTAssertEqual(recovered.data.results, results)
+        let pending: SessionDraft = try XCTUnwrap(recovered.restoreDraft(key: key))
+        XCTAssertEqual(pending.results, edited.results)
+        let failed = await recovered.run { try await recovered.saveProgress(original, workout: pending.workout, results: pending.results, baseResults: results) }
+        XCTAssertFalse(failed)
+        XCTAssertNotNil(recovered.error)
+        XCTAssertEqual(recovered.data.results, results)
+        XCTAssertNotNil(recovered.restoreDraft(key: key) as SessionDraft?)
+
+        var saved = original
+        saved.revision += 1
+        var divergent = results
+        divergent[0].actual_reps = 44
+        let remote = try StartTestServer(session: saved, results: divergent, failRead: false)
+        NativeHTTPStub.configure { stub in
+            if stub.request.httpMethod == "POST" {
+                XCTAssertEqual(stub.body["p_expected_revision"] as? Int, original.revision)
+                stub.respond(["code": "PT409"], status: 409)
+            } else { remote.handle(stub) }
+        }
+        let conflict = await recovered.run { try await recovered.saveProgress(original, workout: pending.workout, results: pending.results, baseResults: results) }
+        XCTAssertFalse(conflict)
+        XCTAssertTrue(recovered.conflict)
+        XCTAssertEqual(recovered.data.results, results)
+        XCTAssertNotNil(recovered.restoreDraft(key: key) as SessionDraft?)
+
+        // A 2xx containing the old plan is not a successful write.
+        let invalid = try jsonObject(saved)
+        NativeHTTPStub.configure { $0.respond(invalid) }
+        let rejected = await recovered.run { try await recovered.saveProgress(original, workout: pending.workout, results: pending.results, baseResults: results) }
+        XCTAssertFalse(rejected)
+        XCTAssertNotNil(recovered.error)
+        XCTAssertEqual(recovered.data.results, results)
+        saved.workout_snapshot = pending.workout
+        let row = try jsonObject(saved)
+        NativeHTTPStub.configure { stub in
+            XCTAssertEqual(stub.request.url?.path, "/rest/v1/rpc/save_session_progress")
+            let body = stub.body
+            XCTAssertEqual(body["p_expected_revision"] as? Int, original.revision)
+            XCTAssertEqual((body["p_results"] as? [[String: Any]])?.count, results.count + 1)
+            stub.respond(row)
+        }
+        let success = await recovered.run { try await recovered.saveProgress(original, workout: pending.workout, results: pending.results, baseResults: results) }
+        XCTAssertTrue(success)
+        XCTAssertNil(recovered.error)
+        XCTAssertEqual(recovered.data.sessions.count, 1)
+        XCTAssertEqual(recovered.data.results.count, results.count + 1)
+        XCTAssertTrue(pending.matches(try XCTUnwrap(recovered.data.sessions.first), results: recovered.data.results))
+    }
+
+    func testRescheduleRequiresOriginalRevisionAndRestoresLostResponse() async throws {
+        let (store, notes, account, transport) = try fixture(NotesTestServer())
+        defer { cleanup(notes, account, transport) }
+        var assignment = try XCTUnwrap(nativeSnapshotFixture().assignments.first)
+        assignment.status = "assigned"
+        assignment.format = .inPerson
+        assignment.scheduled_for = "2035-05-17"
+        assignment.scheduled_time = "19:15:00"
+        assignment.reschedule_requested_at = nil
+        store.profile?.role = .student
+        store.data.assignments = [assignment]
+        let date = ReppyDate.fromDay("2035-05-18")
+        let time = "11:00"
+        NativeHTTPStub.configure { $0.fail(URLError(.notConnectedToInternet)) }
+        let sent = await store.run { try await store.requestReschedule(assignment, date: date, time: time) }
+        XCTAssertFalse(sent)
+        XCTAssertNil(store.data.assignments.first?.reschedule_requested_at)
+        var proposal = assignment
+        proposal.revision += 1
+        proposal.reschedule_scheduled_for = ReppyDate.day(date)
+        proposal.reschedule_scheduled_time = time + ":00"
+        proposal.reschedule_requested_at = ReppyDate.timestamp()
+        let row = try jsonObject(proposal)
+        var superseded = proposal
+        superseded.revision += 2
+        let staleRow = try jsonObject(superseded)
+        NativeHTTPStub.configure { stub in
+            if stub.request.httpMethod == "POST" { stub.respond(["code": "PT409"], status: 409) }
+            else { stub.respond([staleRow]) }
+        }
+        do {
+            try await store.requestReschedule(assignment, date: date, time: time)
+            XCTFail("An identical proposal several revisions later must not acknowledge this submission")
+        } catch { XCTAssertEqual(error as? APIError, .conflict) }
+        NativeHTTPStub.configure { stub in
+            if stub.request.httpMethod == "POST" {
+                let body = stub.body
+                XCTAssertEqual(body["p_expected_revision"] as? Int, assignment.revision)
+                XCTAssertEqual(body["p_scheduled_for"] as? String, "2035-05-18")
+                XCTAssertEqual(body["p_scheduled_time"] as? String, time)
+                stub.respond(["code": "PT409"], status: 409)
+            } else { stub.respond([row]) }
+        }
+        let restored = await store.run { try await store.requestReschedule(assignment, date: date, time: time) }
+        XCTAssertTrue(restored)
+        XCTAssertEqual(store.data.assignments.count, 1)
+        XCTAssertEqual(store.data.assignments.first?.scheduled_for, assignment.scheduled_for)
+        XCTAssertEqual(store.data.assignments.first?.scheduled_time, assignment.scheduled_time)
+        XCTAssertEqual(store.data.assignments.first?.reschedule_scheduled_time, proposal.reschedule_scheduled_time)
+        NativeHTTPStub.configure { stub in XCTFail("Stale form sent a network request"); stub.fail(URLError(.badURL)) }
+        var changed = assignment
+        changed.revision += 1
+        for stale in [[proposal], [changed], []] {
+            store.data.assignments = stale
+            do { try await store.requestReschedule(assignment, date: date, time: time); XCTFail("Stale form must fail") }
+            catch { XCTAssertEqual(error as? APIError, .conflict) }
+        }
     }
 
     func testContinuingWebWorkoutReadsLatestResultsWithoutWriting() async throws {

@@ -6,6 +6,55 @@ import XCTest
 #endif
 
 final class BackendHTTPTests: XCTestCase {
+    func testConnectionMessagesSeparateDNSFromInterruptedRequests() {
+        let dns = "Не удалось найти сервер REPPY. Попробуй ещё раз позже."
+        XCTAssertEqual(APIError.connectionMessage(for: NSError(domain: NSURLErrorDomain, code: -1003)), dns)
+        XCTAssertEqual(APIError.connectionMessage(for: URLError(.dnsLookupFailed)), dns)
+        for code in [URLError.Code.networkConnectionLost, .notConnectedToInternet, .timedOut] {
+            XCTAssertEqual(APIError.connectionMessage(for: URLError(code)), "Связь прервалась. Проверь подключение и попробуй ещё раз.")
+        }
+        XCTAssertNil(APIError.connectionMessage(for: URLError(.cancelled)))
+        XCTAssertNil(APIError.connectionMessage(for: NSError(domain: "unrelated", code: -1003)))
+    }
+
+    func testConfirmedEmailAndCode() {
+        let email = "coach+work@example.com"
+        XCTAssertEqual(EmailOTP.address("  Coach+Work@EXAMPLE.com "), email)
+        for value in ["", "name@", "name@@host.com", "name@example", "name@host..com", "na me@example.com", "user@USERS.REPPY.INVALID"] {
+            XCTAssertNil(EmailOTP.address(value))
+        }
+        XCTAssertFalse(EmailOTP.validCode("1234567"))
+        XCTAssertFalse(EmailOTP.validCode("12а456"))
+        XCTAssertTrue(EmailOTP.validCode("012345"))
+        XCTAssertNil(AuthSession.User(id: "a", email: email).confirmedEmail)
+        XCTAssertNil(AuthSession.User(id: "a", email: "stub@users.reppy.invalid", email_confirmed_at: "today").confirmedEmail)
+        XCTAssertEqual(AuthSession.User(id: "a", email: email, email_confirmed_at: "today").confirmedEmail, email)
+    }
+
+    func testOnlyAbsentOrTechnicalEmailCanBeLinked() {
+        XCTAssertTrue(AuthSession.User(id: "a").canLinkEmail)
+        XCTAssertTrue(AuthSession.User(id: "a", email: "  ").canLinkEmail)
+        XCTAssertTrue(AuthSession.User(id: "a", email: "Foo@USERS.REPPY.INVALID ", email_confirmed_at: "today").canLinkEmail)
+        for value in ["coach@example.com", "x@other.invalid", "name@users.reppy.invalid.example.com"] {
+            XCTAssertFalse(AuthSession.User(id: "a", email: value).canLinkEmail)
+            XCTAssertFalse(AuthSession.User(id: "a", email: value, email_confirmed_at: "today").canLinkEmail)
+        }
+    }
+
+    func testRussianPhoneAndSMSCode() {
+        for value in ["+7 (912) 345-67-89", "8 912 3456789", "+79123456789"] {
+            XCTAssertEqual(PhoneOTP.number(value), "+79123456789")
+        }
+        for value in ["+77012345678", "+74951234567", "9111234567", "+7912345678", "+7912345678a", "+791234567890", "+79123456789#"] {
+            XCTAssertNil(PhoneOTP.number(value))
+        }
+        XCTAssertTrue(PhoneOTP.validCode("012345"))
+        XCTAssertFalse(PhoneOTP.validCode("12345"))
+        XCTAssertFalse(PhoneOTP.validCode("12345a"))
+        XCTAssertNil(AuthSession.User(id: "a", phone: "79123456789").confirmedPhone)
+        XCTAssertEqual(AuthSession.User(id: "a", phone: "79123456789", phone_confirmed_at: "today").confirmedPhone, "+79123456789")
+    }
+
     func testCancellationIsRecognizedWithoutHidingRealNetworkErrors() {
         XCTAssertTrue(APIError.isCancellation(URLError(.cancelled)))
         XCTAssertTrue(APIError.isCancellation(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)))

@@ -1,4 +1,5 @@
 import ExerciseOrderEditor from './ui/exercise-order-editor';
+import { useAccountDraftKey } from './draft-account';
 import { validateAssignedWorkout } from './workout-validation';
 import { SectionHeading } from './ui/patterns';
 import EmptyState from './ui/empty-state';
@@ -135,7 +136,7 @@ function WorkoutComposer({
   onSubmit: (value: WorkoutComposerValue) => void;
 }) {
   const hasSchedule = initialScheduledFor !== undefined;
-  const draftKey = useRoutePath();
+  const draftKey = useAccountDraftKey(useRoutePath());
   const baseline = JSON.stringify({ name: initialName, scheduledFor: initialScheduledFor, scheduledTime: initialScheduledTime, format: initialFormat, exercises: initialExercises });
   const [restoredDraft] = useState(() => loadWorkoutComposerDraft(draftKey, baseline));
   const [name, setName] = useState(restoredDraft?.name ?? initialName);
@@ -548,11 +549,11 @@ export function AssignmentDetails({
     <Page className="content-page narrow-page">
       <PageHeader back={`/trainer/clients/${student.id}`} eyebrow={`${student.name} · ${assignmentStatusLabel(assignment, data.sessions)}`} preserveEyebrowCase title={workout.name.toUpperCase()} />
       <Paragraph>{assignmentScheduleLabel(assignment)}</Paragraph>
-      {assignment.format === 'in-person' && assignment.rescheduleRequest && <Section className="reschedule-request-card">
+      {!data.activeWorkoutsOnly && assignment.format === 'in-person' && assignment.rescheduleRequest && <Section className="reschedule-request-card">
         <Box><Inline>ЗАПРОС НА ПЕРЕНОС</Inline><Heading>{student.name} предлагает другое время</Heading><Paragraph><Strong>{formatScheduleDay(assignment.rescheduleRequest.scheduledFor)}</Strong><Time>{assignment.rescheduleRequest.scheduledTime}</Time></Paragraph></Box>
         <Box className="reschedule-request-actions"><ActionButton variant="secondary" icon="close" onClick={onDeclineRequest}>Отклонить</ActionButton><ActionButton icon="check" onClick={onAcceptRequest}>Подтвердить</ActionButton></Box>
       </Section>}
-      {(balance <= 2 || !hasSubscription) && <Section className={`subscription-warning ${subscriptionTone(balance, hasSubscription)}`}>
+      {!data.activeWorkoutsOnly && (balance <= 2 || !hasSubscription) && <Section className={`subscription-warning ${subscriptionTone(balance, hasSubscription)}`}>
         <Icon name={balance <= 0 || !hasSubscription ? 'minus' : 'history'} />
         <Box><Strong>{subscriptionBalanceLabel(balance, hasSubscription)}</Strong><Small>Тренировку можно провести без ограничения.</Small></Box>
         <Button type="button" onClick={() => go(`/trainer/clients/${student.id}/subscription/new`)}>{hasSubscription ? 'Продлить' : 'Добавить'}</Button>
@@ -560,9 +561,9 @@ export function AssignmentDetails({
       <Box className="assignment-detail-actions">
         {assignment.status === 'assigned' && <ActionButton className="assignment-start-button" icon="workout" onClick={() => go(`/trainer/workout/${assignment.id}`)}>{activeSession ? 'Продолжить тренировку' : 'Начать тренировку'}</ActionButton>}
         {assignment.status === 'assigned' && !activeSession && <ActionButton variant="secondary" icon="edit" onClick={() => go(`/trainer/assignments/${assignment.id}/edit`)}>Редактировать</ActionButton>}
-        <ActionButton variant="secondary" icon="copy" onClick={() => go(`/trainer/assignments/${assignment.id}/repeat`)}>Повторить на другую дату</ActionButton>
+        {!data.activeWorkoutsOnly && <ActionButton variant="secondary" icon="copy" onClick={() => go(`/trainer/assignments/${assignment.id}/repeat`)}>Повторить на другую дату</ActionButton>}
       </Box>
-      <SectionHeading title={<>Упражнения</>} className="workout-plan-heading"></SectionHeading>
+      <SectionHeading title={activeSession ? 'Упражнения по плану' : 'Упражнения'} className="workout-plan-heading" />
       <ReadOnlyExerciseList workout={workout} onProgress={(exercise) => progressKeys.has(progressKey(exercise)) ? () => go(progressHref(student.id, exercise)) : undefined} />
     </Page>
   );

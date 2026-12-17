@@ -24,9 +24,26 @@ struct FailedDraft {
     @Published var conflict = false
     @Published var isDemo = false
     @Published var pendingRegistration = false
+    @Published var verifiedSession = false
+    @Published var needsProfile = false
     @Published var invitation = ""
+    var emailPromptAccount: String? {
+        guard !isDemo, networkAvailable, !offlineWorkoutsOnly, invitation.isEmpty,
+              let session = api?.session, session.pendingInvitation == nil,
+              let profile, profile.id == session.user.id, session.user.canLinkEmail else { return nil }
+        return profile.id
+    }
+    var phoneEnabled: Bool {
+#if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--audit-phone-auth") { return true }
+#endif
+        return Bundle.main.object(forInfoDictionaryKey: "REPPY_PHONE_AUTH_ENABLED") as? String == "YES"
+    }
     @Published var registrationName = ""
     @Published var networkAvailable = true
+    @Published private(set) var offlineWorkoutsOnly = false
+    @Published var resumedWorkoutID: String?
+    var workoutNetworkAvailable: Bool { networkAvailable || (isDemo && !offlineWorkoutsOnly) }
     @Published var failedDraft: FailedDraft?
     let api: SupabaseAPI?
     private let authorization = TelegramAuthorization()
@@ -55,12 +72,20 @@ struct FailedDraft {
     var ownBalance: Int { ownSubscriptions.reduce(0) { $0 + $1.lesson_delta } }
     var isTrainer: Bool { profile?.role == .trainer }
     init(configuration: AppConfiguration? = .current, transport: URLSession = .shared, vault: any SessionVault = SessionKeychain(), observeChanges: Bool = true) {
+#if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--audit-email-auth") {
+            api = SupabaseAPI(configuration: EmailAudit.configuration, vault: EmailAudit())
+        } else {
+            api = configuration.map { SupabaseAPI(configuration: $0, transport: transport, vault: vault) }
+        }
+#else
         api = configuration.map { SupabaseAPI(configuration: $0, transport: transport, vault: vault) }
+#endif
         self.observeChanges = observeChanges
         network.pathUpdateHandler = { [weak self] path in
             let available = path.status == .satisfied
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, !self.isDemo else { return }
                 let recovered = !self.networkAvailable && available
                 self.networkAvailable = available
                 if recovered { await self.foreground() }
@@ -73,6 +98,14 @@ struct FailedDraft {
         defer { loading = false }
         do {
 #if DEBUG
+            // Exercise the real, protected restart path with an isolated demo
+            // account. Never access a Keychain session or the live backend here.
+            if ScreenAuditHost.route == "offline-workout", ProcessInfo.processInfo.arguments.contains("--demo-student") {
+                try openDemo(.student)
+                try await prepareOfflineAudit(key: offlineKey)
+                guard try recoverWorkouts(for: accountKey) else { throw APIError.invalidResponse }
+                return
+            }
             if ProcessInfo.processInfo.arguments.contains("--audit-sign-in") {
                 pendingRegistration = ProcessInfo.processInfo.arguments.contains("--audit-registration")
                 registrationName = pendingRegistration ? "Александр" : ""
@@ -83,17 +116,57 @@ struct FailedDraft {
             if ProcessInfo.processInfo.arguments.contains("--demo-student") { try openDemo(.student); return }
             guard let api else { return }
             try api.restore()
-            if api.session != nil { try await loadProfile(); try await loadData(); if let account = profile?.id { refresh.startObserver(account: account) } }
+            if let session = api.session {
+                if !networkAvailable, try recoverWorkouts(for: session.user.id) { return }
+                if invitation.isEmpty { invitation = session.pendingInvitation ?? "" }
+                else { try api.rememberInvitation(invitationToken) }
+                if session.user.confirmedEmail != nil || (phoneEnabled && session.user.confirmedPhone != nil) {
+                    try await resumeVerifiedSession()
+                } else {
+                    try await loadProfile()
+                    try await openProfile()
+                }
+            }
         } catch {
+            if OfflineWorkouts.canRecover(from: error), let id = api?.session?.user.id {
+                do { if try recoverWorkouts(for: id) { return } }
+                catch { present(error); return }
+            }
             present(error)
             if APIError.isCancellation(error), profile != nil { requestRefresh() }
         }
+    }
+    private var offlineKey: String { "active-workouts:\(api?.configuration.url.host ?? "")" }
+
+    func cacheActiveWorkouts() {
+        guard !isDemo, let profile, profile.id == api?.session?.user.id else { return }
+        let snapshot = OfflineWorkouts(profile: profile, source: data)
+        do {
+            if snapshot.data.sessions.isEmpty { try DraftStorage.remove(account: profile.id, key: offlineKey) }
+            else { try DraftStorage.save(snapshot, account: profile.id, key: offlineKey) }
+        } catch { present(error) }
+    }
+
+    private func recoverWorkouts(for account: String) throws -> Bool {
+        guard let snapshot: OfflineWorkouts = try DraftStorage.load(account: account, key: offlineKey),
+              snapshot.profile.id == account, let first = snapshot.data.sessions.first else { return false }
+        let pending = snapshot.data.sessions.first { session in
+            let draft: SessionDraft? = try? DraftStorage.load(account: account, key: "active:" + session.id)
+            return draft != nil
+        }
+        profile = snapshot.profile
+        verifiedSession = false
+        offlineWorkoutsOnly = true
+        data = snapshot.data
+        resumedWorkoutID = (pending ?? first).id
+        return true
     }
     func openDemo(_ role: Role) throws {
         guard let url = Bundle.main.url(forResource: "DemoData", withExtension: "json") else { throw APIError.invalidResponse }
         let fixture = try JSONDecoder().decode(AppData.self, from: Data(contentsOf: url))
         refresh.reset()
         isDemo = true; data = fixture.rebasedDemo()
+        resumedWorkoutID = nil; offlineWorkoutsOnly = false
         profile = Profile(id: role == .trainer ? "trainer-demo" : "student-demo", role: role, display_name: role == .trainer ? "Евгений Ч." : fixture.students.first?.name ?? "Ученик")
         error = nil; conflict = false; failedDraft = nil
     }
@@ -129,13 +202,87 @@ struct FailedDraft {
     var invitationToken: String? {
         InvitationToken.parse(invitation)
     }
-    func acceptPendingInvitation() async {
+    func openInvitation(_ token: String) {
+        guard InvitationToken.parse(token) == token else { return }
+        cancelRegistration()
+        invitation = token
+        if !isDemo, !loading {
+            do { try api?.rememberInvitation(token) } catch { present(error) }
+        }
+    }
+
+    func closeInvitation() {
+        guard !busy else { return }
+        do {
+            if !isDemo { try api?.rememberInvitation(nil) }
+            invitation = ""
+            error = nil
+        } catch { present(error) }
+    }
+
+    private func openProfile() async throws {
+        guard let account = profile?.id else { return }
+        refresh.startObserver(account: account)
+        try await loadData()
+    }
+
+    func resumeVerifiedSession() async throws {
+        guard let api, let user = api.session?.user,
+              user.confirmedPhone != nil || user.confirmedEmail != nil else { throw APIError.signedOut }
+        verifiedSession = true
+        needsProfile = false
+        let loader = AppSnapshotLoader(api: api)
+        var account = try await loader.optionalProfile()
+        // Check for a previously committed registration before retrying a lost response.
+        if account == nil, let name = api.session?.pendingTrainerName, invitation.isEmpty {
+            guard user.confirmedEmail != nil, (2...120).contains(name.unicodeScalars.count) else { throw APIError.invalidResponse }
+            try await api.call("register_email_trainer", ["p_display_name": name])
+            account = try await loader.profile()
+        }
+        guard let account else { needsProfile = true; return }
+        guard account.id == user.id else { throw APIError.invalidResponse }
+        if var session = api.session, session.pendingTrainerName != nil {
+            session.pendingTrainerName = nil
+            try api.accept(session)
+        }
+        profile = account
+        verifiedSession = false
+        registrationName = ""
+        try await openProfile()
+    }
+
+    func registerVerifiedTrainer() async {
         await run {
-            guard self.profile?.role == .student else { throw APIError.message("Приглашение можно принять только в аккаунте ученика.") }
+            let name = self.registrationName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let api = self.api, self.needsProfile, self.invitation.isEmpty,
+                  (2...120).contains(name.unicodeScalars.count) else { throw APIError.message("Укажи имя от 2 до 120 символов.") }
+            let rpc = api.session?.user.confirmedEmail != nil ? "register_email_trainer" : "register_phone_trainer"
+            try await api.call(rpc, ["p_display_name": name])
+            try await self.resumeVerifiedSession()
+        }
+    }
+
+    func acceptPendingInvitation(displayName: String? = nil) async {
+        await run {
+            guard !self.isDemo, self.profile?.role == .student || self.needsProfile else { throw APIError.message("Приглашение можно принять только в аккаунте ученика.") }
             guard let api = self.api, let token = self.invitationToken else { throw APIError.message("Проверь ссылку приглашения.") }
-            let _: Relationship = try await api.rpc("accept_student_invitation", ["p_token": token])
-            try await self.loadData()
-            self.invitation = ""
+            var body = ["p_token": token]
+            if self.needsProfile, api.session?.user.confirmedEmail != nil {
+                let name = (displayName ?? api.session?.pendingStudentName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard (2...120).contains(name.unicodeScalars.count) else { throw APIError.message("Укажи имя от 2 до 120 символов.") }
+                body["p_display_name"] = name
+            }
+            do { try await api.call("accept_student_invitation", body) }
+            catch let failure as APIError {
+                guard case .message = failure else { throw failure }
+                throw APIError.message(InvitationFailure.classify(failure, accepting: true).message)
+            }
+            if self.invitationToken == token {
+                try api.rememberInvitation(nil)
+                self.invitation = ""
+            }
+            if self.profile == nil { try await self.resumeVerifiedSession() }
+            else { try await self.loadData() }
         }
     }
     func cancelRegistration() {
@@ -147,9 +294,11 @@ struct FailedDraft {
         await run {
             if !self.isDemo { try await self.api?.signOut() }
             self.refresh.reset()
+            self.offlineWorkoutsOnly = false; self.resumedWorkoutID = nil
             self.profile = nil; self.data = AppData(); self.isDemo = false; self.pendingTelegram = nil; self.pendingRegistration = false
             self.pendingRegistrationToken = nil
             self.failedDraft = nil
+            self.verifiedSession = false; self.needsProfile = false; self.registrationName = ""
         }
     }
     private func loadProfile() async throws {
@@ -161,9 +310,15 @@ struct FailedDraft {
     func loadData() async throws {
         guard let api, let profile, !isDemo else { return }
         let version = refresh.revision; let account = profile.id
+        if offlineWorkoutsOnly {
+            let current = try await AppSnapshotLoader(api: api).profile()
+            guard current.id == account, current.role == profile.role else { throw APIError.signedOut }
+        }
         let next = try await AppSnapshotLoader(api: api).data(for: profile.role)
-        guard refresh.accepts(version), self.profile?.id == account else { return }
+        guard refresh.accepts(version), self.profile?.id == account, api.session?.user.id == account else { return }
         data = next
+        offlineWorkoutsOnly = false
+        cacheActiveWorkouts()
     }
     func reload() async {
         guard !busy else { return }
@@ -181,7 +336,7 @@ struct FailedDraft {
         if APIError.isCancellation(reason) { return }
         conflict = (reason as? APIError).map { if case .conflict = $0 { return true }; return false } ?? false
         ActivityLog.record("application.error", outcome: "error")
-        error = reason.localizedDescription
+        error = APIError.connectionMessage(for: reason) ?? reason.localizedDescription
     }
     @discardableResult func run(name: String = #function, _ operation: () async throws -> Void) async -> Bool {
         guard !busy else { return false }

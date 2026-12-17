@@ -14,6 +14,12 @@ if ((!location.hash || location.hash === '#/') && pendingTelegramCode()) {
   replaceHistoryEntry({}, location.pathname + location.search + '#/auth/sign-in');
 }
 
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {
+    // Private browsing may disable Cache Storage. Keep the online app usable.
+  });
+}
+
 function AppEntry() {
   useLayoutEffect(() => {
     const boot = document.getElementById('boot-recovery');

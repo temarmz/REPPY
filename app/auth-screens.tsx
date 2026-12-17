@@ -1,16 +1,22 @@
 import { UI_ASSETS } from './ui/assets';
 import { Image, Page, Section, Paragraph, PageTitle, Box, Form, Inline } from './ui/elements';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import EmptyState from './ui/empty-state';
+import { phoneAuthEnabled } from './supabase-client';
+import { InvitationUnavailable, phoneOtp } from './reppy-auth';
 import type { AuthProfile, InvitationPreview } from './reppy-auth';
 import type { PendingTelegramRegistration } from './telegram-login';
 import { hasTelegramRedirectCallback, resetTelegramRedirect, telegramRedirectError } from './telegram-login';
 import { isAppleMobile, markTelegramCodeOpened, pendingTelegramCode, prepareTelegramCode, resetTelegramCode, signInWithTelegramCode, telegramCodeAvailable } from './telegram-code';
-import { ActionButton, FormError, TextField } from './ui/controls';
+import { ActionButton, Button, FormError, OneTimeCodeField, TextField } from './ui/controls';
+import { EmailAccess, type EmailCompletion } from './email-access';
+import { extractInvitationToken } from './invitation-link';
+import { go } from './navigation';
 import { LoadingScreen } from './onboarding-screens';
 
-function AuthBrand() {
-  return <Image className="auth-logo" src={UI_ASSETS.wordmark} alt="REPPY" />;
+function AuthBrand({ onHome }: { onHome?: () => void }) {
+  const logo = <Image className="auth-logo" src={UI_ASSETS.wordmark} alt="REPPY" />;
+  return onHome ? <Button className="brand-button" aria-label="На главную" onClick={onHome}>{logo}</Button> : logo;
 }
 
 function readableAuthError(reason: unknown) {
@@ -18,9 +24,95 @@ function readableAuthError(reason: unknown) {
   const normalized = message.toLowerCase();
   if (normalized.includes('invitation is not available: expired')) return 'Срок действия приглашения истёк. Попроси тренера создать новую ссылку.';
   if (normalized.includes('invitation is not available: revoked')) return 'Тренер отозвал это приглашение. Попроси новую ссылку.';
-  if (normalized.includes('invitation is not available: used')) return 'Это приглашение уже использовано. Войди через Telegram.';
+  if (normalized.includes('invitation is not available: used')) return 'Это приглашение уже использовано. Войди в свой аккаунт.';
   if (normalized.includes('invitation is not available')) return 'Приглашение недействительно или уже использовано.';
+  if (normalized.includes('relationship already exists')) return 'Этот тренер уже связан с твоим аккаунтом.';
+  if (normalized.includes('not a student')) return 'Приглашение можно принять только в аккаунте ученика.';
+  if (/failed to fetch|networkerror|load failed|Сервер долго не отвечает/i.test(message)) return 'Проверь соединение и попробуй ещё раз.';
   return message;
+}
+
+export function PhoneAccess({ link = false, beforeSend, disabled = false, children }: {
+  link?: boolean;
+  beforeSend?: () => Promise<unknown>;
+  disabled?: boolean;
+  children?: React.ReactNode;
+}) {
+  const [register, setRegister] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [number, setNumber] = useState('');
+  const [recipient, setRecipient] = useState('');
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [cooldown, setCooldown] = useState(0);
+  const phone = number.replace(/[\s()-]/g, '').replace(/^8/, '+7');
+  useEffect(() => {
+    if (!cooldown) return;
+    const timer = window.setTimeout(() => setCooldown(cooldown - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [cooldown]);
+
+  const submit = async (verify: boolean) => {
+    if (busy || (!verify && cooldown)) return;
+    if (!/^\+79\d{9}$/.test(phone)) {
+      setError('Введи российский мобильный номер, например +7 900 123-45-67 или 8 900 123-45-67.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      if (!verify) await beforeSend?.();
+      await phoneOtp(phone, link, register || Boolean(beforeSend), verify ? code : undefined);
+      if (!verify) {
+        setCode('');
+        setRecipient(phone);
+        setCooldown(60);
+      }
+    } catch (reason) {
+      setError(readableAuthError(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!open && link) return <ActionButton variant="secondary" onClick={() => setOpen(true)}>Привязать телефон</ActionButton>;
+  if (!open) return <Box className="auth-form">
+    {children}
+    {phoneAuthEnabled && <ActionButton variant="secondary" disabled={disabled} onClick={() => {
+      resetTelegramRedirect();
+      setOpen(true);
+    }}>Войти по телефону</ActionButton>}
+  </Box>;
+
+  return <Form className="auth-form" onSubmit={(event) => { event.preventDefault(); void submit(Boolean(recipient)); }}>
+    {recipient ? <>
+      <Paragraph className="auth-description">Отправили код на {recipient}</Paragraph>
+      <Box><OneTimeCodeField key="code" id="phone-code" label="Код из SMS" required autoFocus
+        value={code} disabled={busy} onCode={setCode} /></Box>
+    </> : <>
+      <Paragraph className="auth-description">{link ? 'Подтверди номер, чтобы входить в этот аккаунт без Telegram.'
+        : register ? 'Для нового кабинета тренера нужен свободный номер. Если уже входил через Telegram, сначала привяжи номер в профиле.'
+        : beforeSend ? 'Для нового ученика создадим аккаунт. Если уже входил через Telegram, используй номер, привязанный в профиле.'
+        : 'Уже входил через Telegram? Сначала привяжи номер в профиле. Для первого входа ученику нужна ссылка тренера.'}</Paragraph>
+      <Box><TextField key="phone" id="phone-number" label="Номер телефона" type="tel" autoComplete="tel" placeholder="+7 900 123-45-67"
+        required autoFocus value={number} disabled={busy} onChange={(event) => setNumber(event.target.value)} /></Box>
+    </>}
+    {error && <FormError>{error}</FormError>}
+    <ActionButton type="submit" disabled={busy || (recipient ? code.length !== 6 : Boolean(cooldown) || !number.trim())}>
+      {busy ? 'Подожди…' : recipient ? link ? 'Подтвердить' : 'Войти' : cooldown ? `Получить код через ${cooldown} с` : 'Получить код'}
+    </ActionButton>
+    {!recipient && !link && !beforeSend && <ActionButton variant="secondary" disabled={busy} onClick={() => { setRegister(!register); setError(''); }}>
+      {register ? 'Войти в свой аккаунт' : 'Зарегистрироваться как тренер'}
+    </ActionButton>}
+    {recipient && <>
+      <ActionButton variant="secondary" disabled={busy || Boolean(cooldown)} onClick={() => void submit(false)}>
+        {cooldown ? `Повторить через ${cooldown} с` : 'Отправить ещё раз'}
+      </ActionButton>
+      <ActionButton variant="secondary" disabled={busy} onClick={() => { setRecipient(''); setCode(''); setError(''); }}>Изменить номер</ActionButton>
+    </>}
+    <ActionButton variant="secondary" disabled={busy} onClick={() => { setOpen(false); setRegister(false); setRecipient(''); setCode(''); setError(''); }}>Отмена</ActionButton>
+  </Form>;
 }
 
 function TelegramCodeForm({ onCancel }: { onCancel: () => void }) {
@@ -82,10 +174,10 @@ function TelegramCodeForm({ onCancel }: { onCancel: () => void }) {
     <ActionButton variant={code ? 'secondary' : 'primary'} icon="arrow-up-right" disabled={!link || busy} onClick={openBot}>
       {link === null ? 'Готовим ссылку…' : 'Открыть @reppyappbot'}
     </ActionButton>
-    <Box><TextField id="telegram-code" label="Код от @reppyappbot" inputMode="numeric" autoComplete="one-time-code"
+    <Box><OneTimeCodeField id="telegram-code" label="Код от @reppyappbot" digits={8}
       aria-invalid={Boolean(error)} aria-describedby={error ? 'telegram-code-error' : undefined}
-      required value={code} disabled={!link || busy} onChange={event => {
-        setCode(event.target.value.replace(/\D/g, '').slice(0, 8));
+      required value={code} disabled={!link || busy} onCode={digits => {
+        setCode(digits);
         setError('');
       }} /></Box>
     {error && <FormError><Inline id="telegram-code-error">{error}</Inline></FormError>}
@@ -98,13 +190,34 @@ function TelegramCodeForm({ onCancel }: { onCancel: () => void }) {
   </Form>;
 }
 
+function OpenInvitation({ onCancel }: { onCancel: () => void }) {
+  const [link, setLink] = useState('');
+  const [invalid, setInvalid] = useState(false);
+  return <Form className="auth-form" onSubmit={event => {
+    event.preventDefault();
+    const token = extractInvitationToken(link);
+    if (!token) setInvalid(true);
+    else go('/invite/' + token);
+  }}>
+    <Box><TextField id="invitation" label="Ссылка от тренера" autoFocus autoComplete="off" autoCapitalize="none" spellCheck={false}
+      required value={link} onChange={event => { setLink(event.target.value); setInvalid(false); }} /></Box>
+    {invalid && <FormError>Вставь полную ссылку из приглашения.</FormError>}
+    <ActionButton type="submit" disabled={!link.trim()}>Открыть приглашение</ActionButton>
+    <ActionButton variant="secondary" onClick={onCancel}>Назад</ActionButton>
+  </Form>;
+}
+
 export function AccountScreen({
+  register,
+  onRegisteredEmail,
   initialError,
   onTelegramSignIn,
   onCompleteRegistration,
   onResumeTelegram,
   onHome,
 }: {
+  register: boolean;
+  onRegisteredEmail: EmailCompletion;
   initialError?: string;
   onTelegramSignIn: () => Promise<PendingTelegramRegistration | null>;
   onCompleteRegistration: (pending: PendingTelegramRegistration, displayName: string) => Promise<void>;
@@ -117,6 +230,8 @@ export function AccountScreen({
   const [error, setError] = useState(() => telegramRedirectError() || initialError || '');
   const resumable = hasTelegramRedirectCallback('login');
   const codeAvailable = !resumable && telegramCodeAvailable();
+  const [mode, setMode] = useState<'email' | 'other' | 'invite'>(() =>
+    resumable || telegramRedirectError() || pendingTelegramCode() ? 'other' : 'email');
   const [showCode, setShowCode] = useState(() => codeAvailable && !telegramRedirectError() && pendingTelegramCode());
 
   useEffect(() => {
@@ -168,6 +283,27 @@ export function AccountScreen({
     }
   };
 
+  if (mode !== 'other') return (
+    <Page className="auth-screen">
+      <Section className="auth-card">
+        <AuthBrand onHome={onHome} />
+        <PageTitle>{mode === 'invite' ? 'Приглашение' : register ? 'Регистрация тренера' : 'Вход'}</PageTitle>
+        {initialError && <FormError>{initialError}</FormError>}
+        {mode === 'invite' ? <OpenInvitation onCancel={() => setMode('email')} /> :
+          <EmailAccess key={String(register)} initialName={register ? '' : undefined} onVerified={register ? onRegisteredEmail : undefined}>
+            {register ? <>
+              <Paragraph className="auth-description">Уже есть кабинет? Войди прежним способом и привяжи почту в профиле.</Paragraph>
+              <ActionButton variant="secondary" onClick={() => go('/auth/sign-in')}>Вернуться ко входу</ActionButton>
+            </> : <>
+              <ActionButton variant="secondary" onClick={() => go('/auth/register-trainer')}>Зарегистрироваться как тренер</ActionButton>
+              <ActionButton variant="secondary" onClick={() => setMode('invite')}>У меня есть приглашение</ActionButton>
+              <ActionButton variant="secondary" onClick={() => setMode('other')}>Другие способы входа</ActionButton>
+            </>}
+          </EmailAccess>}
+      </Section>
+    </Page>
+  );
+
   const codeFirst = codeAvailable && !telegramRedirectError() && isAppleMobile();
   const codeAction = codeAvailable && <Box>
     <ActionButton variant={codeFirst ? 'primary' : 'secondary'} disabled={busy} onClick={() => {
@@ -182,16 +318,15 @@ export function AccountScreen({
     <Page className="auth-screen">
       <Section className="auth-card">
         {!showCode && <AuthBrand />}
-        <Paragraph className="eyebrow">Аккаунт REPPY</Paragraph>
-        <PageTitle>{showCode ? 'ВХОД ПО КОДУ' : 'ВОЙТИ ИЛИ СОЗДАТЬ'}</PageTitle>
-        {showCode ? <TelegramCodeForm onCancel={() => setShowCode(false)} /> : !pending ? <Box className="auth-form">
+        <PageTitle>{showCode ? 'Вход по коду' : 'Другие способы входа'}</PageTitle>
+        {showCode ? <TelegramCodeForm onCancel={() => setShowCode(false)} /> : !pending ? <PhoneAccess disabled={busy}>
           {error && <FormError>{error}</FormError>}
           {codeFirst && codeAction}
           <ActionButton variant={codeFirst ? 'secondary' : 'primary'} icon={codeFirst ? undefined : 'arrow-right'} disabled={busy} onClick={() => void signIn(resumable)}>{busy ? 'Открываем Telegram…' : resumable ? 'Повторить вход' : telegramRedirectError() ? 'Войти заново' : 'Продолжить через Telegram'}</ActionButton>
           {resumable && <ActionButton variant="secondary" icon="history" disabled={busy} onClick={() => void signIn()}>Войти заново</ActionButton>}
           {!codeFirst && codeAction}
           <Paragraph className="auth-description">REPPY откроет уже привязанный кабинет тренера или ученика. Для первого входа ученику нужна ссылка-приглашение от тренера.</Paragraph>
-        </Box> : <Form className="auth-form" onSubmit={create}>
+        </PhoneAccess> : <Form className="auth-form" onSubmit={create}>
           <Paragraph className="auth-description">Аккаунта ещё нет. Проверь имя и создай кабинет тренера — повторно открывать Telegram не нужно.</Paragraph>
           <Box><TextField id="trainer-telegram-name" label="Имя тренера" autoComplete="name" minLength={2} maxLength={120} required value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></Box>
           {pending.username && <Paragraph className="form-notice">Telegram: @{pending.username}</Paragraph>}
@@ -199,7 +334,10 @@ export function AccountScreen({
           <ActionButton icon="check" type="submit" disabled={busy || displayName.trim().length < 2}>{busy ? 'Создаём кабинет…' : 'Создать кабинет тренера'}</ActionButton>
           <ActionButton variant="secondary" disabled={busy} onClick={() => { setPending(null); setError(''); }}>Использовать другой Telegram</ActionButton>
         </Form>}
-        {!showCode && <ActionButton variant="secondary" icon="home" onClick={onHome}>На главную</ActionButton>}
+        {!showCode && !pending && <ActionButton variant="secondary" disabled={busy} onClick={() => {
+          resetTelegramRedirect();
+          setMode('email');
+        }}>Войти по почте</ActionButton>}
       </Section>
     </Page>
   );
@@ -207,25 +345,39 @@ export function AccountScreen({
 
 export function SupabaseInvitationScreen({
   token,
-  signedIn,
+  userId,
+  email,
+  studentName,
+  onVerified,
   profile,
   onPreview,
   onTelegramAccept,
   onResumeTelegram,
   onAccept,
+  onSignOut,
   onHome,
 }: {
   token: string;
-  signedIn: boolean;
+  userId?: string;
+  email: string;
+  studentName?: string;
+  onVerified: EmailCompletion;
   profile: AuthProfile | null;
   onPreview: (token: string) => Promise<InvitationPreview>;
   onTelegramAccept: (token: string) => Promise<void>;
   onResumeTelegram: () => Promise<PendingTelegramRegistration | null>;
-  onAccept: (token: string) => Promise<void>;
+  onAccept: (token: string, name?: string) => Promise<void>;
+  onSignOut: () => Promise<void>;
   onHome: () => void;
 }) {
+  const [login, setLogin] = useState(false);
+  const [other, setOther] = useState(() => hasTelegramRedirectCallback('accept-student-invitation') || Boolean(telegramRedirectError()));
+  const [name, setName] = useState<string>();
+  const [draftKey, setDraftKey] = useState('');
+  const newStudent = Boolean(userId && !profile && email);
   const [preview, setPreview] = useState<InvitationPreview | null>(null);
-  const [previewError, setPreviewError] = useState('');
+  const [previewError, setPreviewError] = useState<Error | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [expired, setExpired] = useState(false);
   const [busy, setBusy] = useState(() => hasTelegramRedirectCallback('accept-student-invitation'));
   const [error, setError] = useState(telegramRedirectError);
@@ -233,10 +385,31 @@ export function SupabaseInvitationScreen({
   useEffect(() => {
     let active = true;
     void onPreview(token)
-      .then((value) => { if (active) setPreview(value); })
-      .catch((reason: unknown) => { if (active) setPreviewError(readableAuthError(reason)); });
+      .then(async value => {
+        if (newStudent) {
+          try {
+            // Keep the name in this tab only. The invitation token and OTP are never part of the draft.
+            const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+            if (!active) return;
+            const key = 'reppy:invitation-name:' + userId + ':' + btoa(String.fromCharCode(...new Uint8Array(hash)));
+            setDraftKey(key);
+            const draft = sessionStorage.getItem(key);
+            if (draft !== null && draft.length <= 120) setName(draft);
+          } catch { /* The in-memory name still works if browser storage is disabled. */ }
+        }
+        if (active) setPreview(value);
+      })
+      .catch((reason: unknown) => {
+        if (active) setPreviewError(reason instanceof Error ? reason : new Error('Проверь подключение и попробуй ещё раз.'));
+      });
     return () => { active = false; };
-  }, [onPreview, token]);
+  }, [onPreview, token, newStudent, userId, attempt]);
+
+  useEffect(() => {
+    if (!draftKey || !newStudent) return;
+    try { sessionStorage.setItem(draftKey, name ?? studentName ?? preview?.studentName ?? ''); }
+    catch { /* Best effort in private browsing. */ }
+  }, [draftKey, name, newStudent, studentName, preview]);
 
   useEffect(() => {
     if (!hasTelegramRedirectCallback('accept-student-invitation')) return;
@@ -272,11 +445,16 @@ export function SupabaseInvitationScreen({
     }
   };
 
-  const accept = async () => {
+  const displayName = name ?? studentName ?? preview?.studentName ?? '';
+  const accept = async (switchAccount = false) => {
     setBusy(true);
     setError('');
     try {
-      await onAccept(token);
+      if (switchAccount) await onSignOut();
+      else await onAccept(token, newStudent ? displayName : undefined);
+      if (draftKey) {
+        try { sessionStorage.removeItem(draftKey); } catch { /* Storage is optional. */ }
+      }
     } catch (reason) {
       setError(readableAuthError(reason));
     } finally {
@@ -284,8 +462,24 @@ export function SupabaseInvitationScreen({
     }
   };
 
-  if (previewError) {
-    return <Page className="invitation-screen"><EmptyState icon="close" title="Ссылка не работает" text={previewError} action="На главную" onAction={onHome} /></Page>;
+  if (previewError instanceof InvitationUnavailable) {
+    return <Page className="invitation-screen"><EmptyState icon="close" title="Ссылка не работает" text={previewError.message} action="На главную" onAction={onHome} /></Page>;
+  }
+  if (previewError || (attempt > 0 && !preview)) {
+    return <Page className="auth-screen">
+      <Section className="auth-card">
+        <AuthBrand />
+        <PageTitle>Не удалось проверить приглашение</PageTitle>
+        <Box className="auth-form">
+          {previewError && <Paragraph className="auth-description" role="alert">{readableAuthError(previewError)}</Paragraph>}
+          <ActionButton disabled={!previewError} onClick={() => {
+            setPreviewError(null);
+            setAttempt(value => value + 1);
+          }}>{previewError ? 'Проверить ещё раз' : 'Проверяем приглашение…'}</ActionButton>
+          <ActionButton variant="secondary" onClick={onHome}>На главную</ActionButton>
+        </Box>
+      </Section>
+    </Page>;
   }
   if (expired) {
     return <Page className="invitation-screen"><EmptyState icon="close" title="Ссылка устарела" text="Срок действия приглашения истёк. Попроси тренера создать новую ссылку." action="На главную" onAction={onHome} /></Page>;
@@ -295,34 +489,68 @@ export function SupabaseInvitationScreen({
   }
 
   return (
-    <Page className="invitation-screen">
-      <Section className="invitation-card auth-invitation-card">
-        <Inline className="invite-avatar">{preview.studentName.trim().split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</Inline>
-        <Paragraph className="eyebrow">Приглашение в REPPY</Paragraph>
-        <PageTitle>{preview.trainerName.toUpperCase()} ЗОВЁТ ТЕБЯ В КОМАНДУ</PageTitle>
-        <Paragraph>Привет, {preview.studentName}! Приглашение действует до {new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long', timeStyle: 'short' }).format(new Date(preview.expiresAt))}.</Paragraph>
-
-        {signedIn ? (
+    <Page className="auth-screen">
+      <Section className="auth-card">
+        <AuthBrand onHome={onHome} />
+        <PageTitle>Тебя приглашает {preview.trainerName}</PageTitle>
+        <Paragraph className="auth-description">Ссылка действует до {new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long', timeStyle: 'short' }).format(new Date(preview.expiresAt))}.</Paragraph>
+        {userId ? (
           <Box className="auth-form">
+            {profile && <Paragraph className="auth-description">Аккаунт: {profile.displayName}</Paragraph>}
+            {email && <Paragraph className="auth-description">{email}</Paragraph>}
+            {newStudent && <Box><TextField id="student-display-name" label="Имя и фамилия" maxLength={120} autoComplete="name" disabled={busy}
+              value={displayName} onChange={event => setName(event.target.value)} /></Box>}
             {profile?.role === 'trainer' && <FormError>Аккаунт тренера нельзя привязать как ученика.</FormError>}
             {error && <FormError>{error}</FormError>}
-            <ActionButton icon="check" disabled={busy || profile?.role === 'trainer'} onClick={accept}>{busy ? 'Принимаем…' : 'Принять приглашение'}</ActionButton>
+            <ActionButton icon="check" disabled={busy || profile?.role === 'trainer' || (newStudent && Array.from(displayName.trim()).length < 2)}
+              onClick={() => void accept()}>Принять приглашение</ActionButton>
+            <ActionButton variant="secondary" disabled={busy} onClick={() => void accept(true)}>Войти в другой аккаунт</ActionButton>
+            <ActionButton variant="secondary" disabled={busy} onClick={onHome}>Отмена</ActionButton>
           </Box>
-        ) : (
-          <Box className="auth-form">
-            <Paragraph>Подтверди личность через Telegram — имя ученика уже указал тренер.</Paragraph>
+        ) : other ? (
+          <PhoneAccess disabled={busy} beforeSend={() => onPreview(token)}>
             {error && <FormError>{error}</FormError>}
             <ActionButton icon="arrow-right" disabled={busy} onClick={() => void acceptWithTelegram()}>{busy ? 'Открываем Telegram…' : 'Принять через Telegram'}</ActionButton>
-          </Box>
+            <ActionButton variant="secondary" disabled={busy} onClick={() => setOther(false)}>Войти по почте</ActionButton>
+          </PhoneAccess>
+        ) : (
+          <EmailAccess key={String(login)} beforeSend={() => onPreview(token)}
+            initialName={login ? undefined : preview.studentName} onVerified={onVerified}>
+            {!login && <Paragraph className="auth-description">Уже есть аккаунт?</Paragraph>}
+            <ActionButton variant="secondary" onClick={() => setLogin(!login)}>{login ? 'Я новый ученик' : 'Войти'}</ActionButton>
+            <ActionButton variant="secondary" onClick={() => setOther(true)}>Другие способы входа</ActionButton>
+          </EmailAccess>
         )}
       </Section>
     </Page>
   );
 }
 
-export function MissingProfileScreen({ onSignOut }: { onSignOut: () => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
+export function MissingProfileScreen({ onSignOut, onRegister, email, trainerName }: { email?: string; trainerName?: string; onSignOut: () => Promise<void>; onRegister?: (name: string) => Promise<void> }) {
+  const [name, setName] = useState(trainerName ?? '');
+  const [busy, setBusy] = useState(Boolean(trainerName));
   const [error, setError] = useState('');
+  const attempted = useRef(false);
+  useEffect(() => {
+    if (!onRegister || !trainerName || attempted.current) return;
+    attempted.current = true;
+    void onRegister(trainerName)
+      .catch(reason => setError(readableAuthError(reason)))
+      .finally(() => setBusy(false));
+  }, [onRegister, trainerName]);
+  const create = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!onRegister || busy || name.trim().length < 2) return;
+    setBusy(true);
+    setError('');
+    try {
+      await onRegister(name.trim());
+    } catch (reason) {
+      setError(readableAuthError(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
   const signOut = async () => {
     if (busy) return;
     setBusy(true);
@@ -335,11 +563,20 @@ export function MissingProfileScreen({ onSignOut }: { onSignOut: () => Promise<v
       setBusy(false);
     }
   };
+  if (trainerName && busy) return <LoadingScreen message="Создаём кабинет…" />;
   return (
     <Page className="auth-screen">
       <Section className="auth-card">
         <AuthBrand />
-        <EmptyState icon="users" title="Профиль ещё не подключён" text="Ученику нужно открыть приглашение тренера. Тренер завершает регистрацию по одноразовой ссылке от REPPY." />
+        {onRegister ? <>
+          <PageTitle>Новый аккаунт</PageTitle>
+          <Form className="auth-form" onSubmit={create}>
+            {email ? <Paragraph className="auth-description">Для {email} пока нет профиля. Ученику нужно открыть приглашение от тренера. Если кабинет уже есть, войди прежним способом и привяжи почту в профиле.</Paragraph> :
+            <Paragraph className="auth-description">К этому номеру пока не привязан профиль. Если ты ученик, открой приглашение тренера. Если у тебя уже есть кабинет, выйди и привяжи номер в профиле через Telegram.</Paragraph>}
+            <Box><TextField id="trainer-name" label={email ? 'Имя и фамилия' : 'Имя тренера'} required minLength={2} maxLength={120} autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} /></Box>
+            <ActionButton type="submit" disabled={busy || name.trim().length < 2}>Создать кабинет тренера</ActionButton>
+          </Form>
+        </> : <EmptyState icon="users" title="Профиль ещё не подключён" text="Открой приглашение тренера или выйди и зарегистрируйся как тренер." />}
         {error && <FormError>{error}</FormError>}
         <ActionButton variant="secondary" disabled={busy} onClick={() => void signOut()}>{busy ? 'Выходим…' : 'Выйти'}</ActionButton>
       </Section>
