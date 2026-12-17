@@ -17,7 +17,7 @@ select is(
       and archived_at is null
       and muscle_groups @> array[primary_muscle]
   ),
-  119,
+  131,
   'all active system exercises include their primary muscle'
 );
 
