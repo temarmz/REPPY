@@ -6,7 +6,7 @@ import { phoneAuthEnabled } from './supabase-client';
 import { InvitationUnavailable, phoneOtp } from './reppy-auth';
 import type { AuthProfile, InvitationPreview } from './reppy-auth';
 import type { PendingTelegramRegistration } from './telegram-login';
-import { hasTelegramRedirectCallback, resetTelegramRedirect, telegramRedirectError } from './telegram-login';
+import { hasTelegramRedirectCallback, resetTelegramRedirect, telegramCodeOnly, telegramRedirectError } from './telegram-login';
 import { isAppleMobile, markTelegramCodeOpened, pendingTelegramCode, prepareTelegramCode, resetTelegramCode, signInWithTelegramCode, telegramCodeAvailable } from './telegram-code';
 import { ActionButton, Button, FormError, OneTimeCodeField, TextField } from './ui/controls';
 import { EmailAccess, type EmailCompletion } from './email-access';
@@ -170,7 +170,7 @@ function TelegramCodeForm({ onCancel }: { onCancel: () => void }) {
   };
 
   return <Form className="auth-form" onSubmit={submit}>
-    <Paragraph className="auth-description">{attempt ? 'Снова открой' : 'Открой'} бота и нажми «Запустить». Вернись в REPPY и введи 8 цифр из сообщения бота. Одноразовый код действует 5 минут.</Paragraph>
+    <Paragraph className="auth-description">{attempt ? 'Снова открой' : 'Открой'} бота и нажми «Запустить». Вернись на этот экран и введи 8 цифр. Код действует 5 минут.</Paragraph>
     <ActionButton variant={code ? 'secondary' : 'primary'} icon="arrow-up-right" disabled={!link || busy} onClick={openBot}>
       {link === null ? 'Готовим ссылку…' : 'Открыть @reppyappbot'}
     </ActionButton>
@@ -229,6 +229,8 @@ export function AccountScreen({
   const [busy, setBusy] = useState(() => hasTelegramRedirectCallback('login'));
   const [error, setError] = useState(() => telegramRedirectError() || initialError || '');
   const resumable = hasTelegramRedirectCallback('login');
+  const botOnly = telegramCodeOnly();
+  const directCode = botOnly && !phoneAuthEnabled;
   const codeAvailable = !resumable && telegramCodeAvailable();
   const [mode, setMode] = useState<'email' | 'other' | 'invite'>(() =>
     resumable || telegramRedirectError() || pendingTelegramCode() ? 'other' : 'email');
@@ -299,7 +301,10 @@ export function AccountScreen({
               <Paragraph className="auth-description">Уже есть кабинет? Войди прежним способом и привяжи почту в профиле.</Paragraph>
               <ActionButton variant="secondary" onClick={() => go('/auth/sign-in')}>Вернуться ко входу</ActionButton>
             </> : <>
-              <ActionButton variant="secondary" onClick={() => setMode('other')}>Telegram и другие способы</ActionButton>
+              <ActionButton variant="secondary" onClick={() => {
+                setShowCode(directCode);
+                setMode('other');
+              }}>{directCode ? 'Войти по коду из Telegram' : 'Telegram и другие способы'}</ActionButton>
               <Paragraph className="auth-description auth-first-time">Впервые в REPPY?</Paragraph>
               <ActionButton variant="secondary" onClick={() => go('/auth/register-trainer')}>Регистрация тренера</ActionButton>
               <ActionButton variant="secondary" onClick={() => setMode('invite')}>Ученик по приглашению</ActionButton>
@@ -309,7 +314,7 @@ export function AccountScreen({
     </Page>
   );
 
-  const codeFirst = codeAvailable && !telegramRedirectError() && isAppleMobile();
+  const codeFirst = codeAvailable && (botOnly || (!telegramRedirectError() && isAppleMobile()));
   const codeAction = codeAvailable && <Box>
     <ActionButton variant={codeFirst ? 'primary' : 'secondary'} disabled={busy} onClick={() => {
       resetTelegramRedirect();
@@ -324,10 +329,13 @@ export function AccountScreen({
       <Section className="auth-card">
         {!showCode && <AuthBrand />}
         <PageTitle>{showCode ? 'Вход по коду' : 'Другие способы входа'}</PageTitle>
-        {showCode ? <TelegramCodeForm onCancel={() => setShowCode(false)} /> : !pending ? <PhoneAccess disabled={busy}>
+        {showCode ? <TelegramCodeForm onCancel={() => {
+          setShowCode(false);
+          if (directCode) setMode('email');
+        }} /> : !pending ? <PhoneAccess disabled={busy}>
           {error && <FormError>{error}</FormError>}
           {codeFirst && codeAction}
-          <ActionButton variant={codeFirst ? 'secondary' : 'primary'} icon={codeFirst ? undefined : 'arrow-right'} disabled={busy} onClick={() => void signIn(resumable)}>{busy ? 'Открываем Telegram…' : resumable ? 'Повторить вход' : telegramRedirectError() ? 'Войти заново' : 'Продолжить через Telegram'}</ActionButton>
+          {!botOnly && <ActionButton variant={codeFirst ? 'secondary' : 'primary'} icon={codeFirst ? undefined : 'arrow-right'} disabled={busy} onClick={() => void signIn(resumable)}>{busy ? 'Открываем Telegram…' : resumable ? 'Повторить вход' : telegramRedirectError() ? 'Войти заново' : 'Продолжить через Telegram'}</ActionButton>}
           {resumable && <ActionButton variant="secondary" icon="history" disabled={busy} onClick={() => void signIn()}>Войти заново</ActionButton>}
           {!codeFirst && codeAction}
           <Paragraph className="auth-description">После входа привяжи почту в профиле.</Paragraph>
@@ -375,6 +383,9 @@ export function SupabaseInvitationScreen({
   onSignOut: () => Promise<void>;
   onHome: () => void;
 }) {
+  const botOnly = telegramCodeOnly();
+  const directCode = botOnly && !phoneAuthEnabled;
+  const [showCode, setShowCode] = useState(() => botOnly && pendingTelegramCode());
   const [login, setLogin] = useState(false);
   const [other, setOther] = useState(() => hasTelegramRedirectCallback('accept-student-invitation') || Boolean(telegramRedirectError()));
   const [name, setName] = useState<string>();
@@ -503,8 +514,8 @@ export function SupabaseInvitationScreen({
   return (
     <Page className="auth-screen">
       <Section className="auth-card">
-        <AuthBrand onHome={onHome} />
-        {(userId || other) && invitationHeader}
+        {!showCode && <AuthBrand onHome={onHome} />}
+        {(userId || (other && !showCode)) && invitationHeader}
         {userId ? (
           <Box className="auth-form">
             {profile && <Paragraph className="auth-description">Аккаунт: {profile.displayName}</Paragraph>}
@@ -518,17 +529,23 @@ export function SupabaseInvitationScreen({
             <ActionButton variant="secondary" disabled={busy} onClick={() => void accept(true)}>Войти в другой аккаунт</ActionButton>
             <ActionButton variant="secondary" disabled={busy} onClick={onHome}>Закрыть приглашение</ActionButton>
           </Box>
-        ) : other ? (
+        ) : showCode ? <>
+          <PageTitle>Вход по коду</PageTitle>
+          <TelegramCodeForm onCancel={() => setShowCode(false)} />
+        </> : other ? (
           <PhoneAccess disabled={busy} beforeSend={() => onPreview(token)}>
             {error && <FormError>{error}</FormError>}
-            <ActionButton icon="arrow-right" disabled={busy} onClick={() => void acceptWithTelegram()}>{busy ? 'Открываем Telegram…' : 'Принять через Telegram'}</ActionButton>
+            {botOnly ? <ActionButton disabled={busy} onClick={() => setShowCode(true)}>Войти по коду из Telegram</ActionButton> :
+              <ActionButton icon="arrow-right" disabled={busy} onClick={() => void acceptWithTelegram()}>{busy ? 'Открываем Telegram…' : 'Принять через Telegram'}</ActionButton>}
             <ActionButton variant="secondary" disabled={busy} onClick={() => setOther(false)}>Войти по почте</ActionButton>
           </PhoneAccess>
         ) : (
           <EmailAccess key={String(login)} header={invitationHeader} beforeSend={() => onPreview(token)}
             initialName={login ? undefined : preview.studentName} onVerified={onVerified}>
             <ActionButton variant="secondary" onClick={() => setLogin(!login)}>{login ? 'Я новый ученик' : 'Уже есть аккаунт? Войти'}</ActionButton>
-            <ActionButton variant="secondary" onClick={() => setOther(true)}>Telegram и другие способы</ActionButton>
+            <ActionButton variant="secondary" onClick={() => directCode ? setShowCode(true) : setOther(true)}>
+              {directCode ? 'Войти по коду из Telegram' : 'Telegram и другие способы'}
+            </ActionButton>
             <ActionButton variant="secondary" onClick={() => go('/auth/sign-in', true)}>Закрыть приглашение</ActionButton>
           </EmailAccess>
         )}

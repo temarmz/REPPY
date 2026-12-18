@@ -1,5 +1,5 @@
 const reppyWebUrl = 'https://temarmz-reppy-fd37.twc1.net/'
-export const webRedirectUris = [reppyWebUrl, 'https://temarmz.github.io/REPPY/'] as const
+export const webRedirectUris = ['https://reppyapp.ru/', reppyWebUrl, 'https://temarmz.github.io/REPPY/'] as const
 const webOrigins = new Set(webRedirectUris.map((uri) => new URL(uri).origin))
 
 export function telegramCorsHeaders(request: Request): Headers {

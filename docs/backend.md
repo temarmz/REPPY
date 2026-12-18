@@ -125,7 +125,11 @@ cp .env.example .env.local
 
 Для hosted-проекта те же публичные значения находятся в диалоге Connect или Supabase Dashboard → Settings → API Keys. `service_role` в `.env.local` добавлять нельзя. Значение `TELEGRAM_OIDC_CLIENT_SECRET` хранится только в секретах Edge Functions. Идентификатор клиента Telegram публичный.
 
-В настройках Telegram OpenID для Timeweb нужен Trusted Origin `https://temarmz-reppy-fd37.twc1.net` без пути и точный Redirect URI `https://temarmz-reppy-fd37.twc1.net/` с завершающим слешем. Для iOS нужен Redirect URI `reppy://auth/telegram`. На сервере также сохранена совместимость со старым origin `https://temarmz.github.io` и точным адресом `https://temarmz.github.io/REPPY/`. Новые ссылки бота и приглашений ведут на Timeweb. Список разрешённых адресов в коде не подтверждает настройки BotFather.
+Основной адрес веба — [reppyapp.ru](https://reppyapp.ru/). Резервный адрес [Timeweb](https://temarmz-reppy-fd37.twc1.net/) открывает то же приложение и рабочий Supabase. У каждого домена свои сессия, локальные черновики и хранилище браузера. Завершите начатую тренировку на прежнем сайте до перехода. Почтовый поддомен `auth.reppyapp.ru` остаётся у Resend.
+
+На новом домене для действующего аккаунта доступен вход по восьмизначному коду из Telegram. После запуска бота нужно вернуться в ту же вкладку. Для подключения прямого Telegram OpenID сначала укажите в BotFather Trusted Origin `https://reppyapp.ru` и Redirect URI `https://reppyapp.ru/`, затем обновите `telegramCodeOnly` и `telegramRedirectUri` в `app/telegram-login.ts` и проверьте возврат в браузере. Сохраните прежние настройки Timeweb, GitHub Pages и callback iPhone `reppy://auth/telegram`. На сервере допустимы только точные адреса из `_shared/telegram-web.ts` и `telegram-auth/redirects.ts`. При изменении домена проверяйте CORS у `link-email`, `telegram-auth`, `telegram-login-code` и `telegram-notifications`.
+
+Веб принимает приглашения с обоих адресов. До обновления парсера ссылок на iPhone приглашения и кнопка бота ведут на технический домен Timeweb.
 
 Для GitHub Pages добавьте `VITE_SUPABASE_URL` и `VITE_SUPABASE_PUBLISHABLE_KEY` как Repository variables в Settings → Secrets and variables → Actions → Variables. Workflow передаёт их только финальной production-сборке; E2E по-прежнему проверяет изолированный демо-режим.
 

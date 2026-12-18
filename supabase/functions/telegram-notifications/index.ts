@@ -2,6 +2,7 @@ import { observeHandler } from '../_shared/observability.ts'
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
 const webOrigins = new Set([
+  'https://reppyapp.ru',
   'https://temarmz-reppy-fd37.twc1.net',
   'https://temarmz.github.io',
 ])

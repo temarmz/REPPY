@@ -3,6 +3,7 @@ import { devices, expect, test, type BrowserContext, type Page } from '@playwrig
 import { build } from 'vite';
 
 const app = 'https://temarmz-reppy-fd37.twc1.net/';
+const domain = 'https://reppyapp.ru/';
 const oauth = 'https://oauth.telegram.org/auth';
 const invitation = 'i'.repeat(48);
 const names = { trainer: 'Анна Волкова', student: 'Мария Иванова' };
@@ -25,7 +26,7 @@ test.beforeEach(async ({ context }) => {
   // Keep the real callback origin, but never contact the site, Telegram or Supabase.
   await context.routeWebSocket('**/*', () => {});
   await context.route('**/*', route => route.abort());
-  await context.route(app + '**', route => {
+  await context.route(url => url.href.startsWith(app) || url.href.startsWith(domain), route => {
     const { pathname } = new URL(route.request().url());
     const path = pathname === '/' ? '/index.html' : pathname;
     const body = files.get(path);
@@ -79,15 +80,15 @@ async function start(page: Page, invite = false) {
   return params;
 }
 
-async function checkProfile(target: Page, role: keyof typeof names) {
-  await expect(target).toHaveURL(app + '#/' + role);
+async function checkProfile(target: Page, role: keyof typeof names, site = app) {
+  await expect(target).toHaveURL(site + '#/' + role);
   await target.getByRole('button', { name: 'Профиль', exact: true }).click();
   const profile = target.getByLabel('Данные аккаунта');
   await expect(profile).toContainText(names[role]);
   await target.reload();
   await expect(profile).toContainText(names[role]);
   await expect(target.getByText('@qa_' + role, { exact: true })).toBeVisible();
-  await expect(target).toHaveURL(app + '#/' + role + '/profile');
+  await expect(target).toHaveURL(site + '#/' + role + '/profile');
   await target.screenshot({ path: test.info().outputPath('profile.png'), animations: 'disabled' });
 }
 
@@ -121,7 +122,7 @@ for (const role of ['trainer', 'student'] as const) {
   test(`Telegram redirect and reload as ${role}`, async ({ page }) => signIn(page, role));
 }
 
-async function botCode(page: Page, standalone = false) {
+async function botCode(page: Page, standalone = false, site = app) {
   const context = page.context();
   const role = standalone ? 'student' : 'trainer';
   const calls = await mockAccount(context, role);
@@ -132,10 +133,14 @@ async function botCode(page: Page, standalone = false) {
   const open = button('Открыть @reppyappbot');
   const field = page.getByLabel('Код от @reppyappbot');
   const submit = button('Войти');
-  await page.goto(app + '#/auth/sign-in');
-  await page.getByRole('button', { name: 'Telegram и другие способы' }).click();
+  await page.goto(site + '#/auth/sign-in');
+  if (site === app) await page.getByRole('button', { name: 'Telegram и другие способы' }).click();
+  else {
+    await expect(button('Telegram и другие способы')).toHaveCount(0);
+    await expect(button('Продолжить через Telegram')).toHaveCount(0);
+  }
   const apple = standalone || test.info().project.name === 'iphone-webkit';
-  await expect(begin).toHaveClass(apple ? /primary-button/ : /wide-secondary/);
+  await expect(begin).toHaveClass(apple && site === app ? /primary-button/ : /wide-secondary/);
   await capture('methods');
   await begin.click();
   await expect(open).toBeEnabled();
@@ -145,6 +150,7 @@ async function botCode(page: Page, standalone = false) {
   await field.fill('12-34');
   await button('Отменить').click();
   expect(await verifier()).toBeUndefined();
+  if (site === domain) await expect(page.getByLabel('Электронная почта')).toBeVisible();
   await begin.click();
   await expect(field).toHaveValue('');
   const previous = await verifier();
@@ -168,7 +174,7 @@ async function botCode(page: Page, standalone = false) {
   if (standalone) {
     // Reopening the Home Screen icon may load the manifest's start URL without a hash.
     await page.goto('about:blank');
-    await page.goto(app);
+    await page.goto(site);
   } else await page.reload();
   await expect(field).toBeEnabled();
   expect(await verifier()).toBe(current);
@@ -197,12 +203,61 @@ async function botCode(page: Page, standalone = false) {
     await expect(button('Входим…')).toBeDisabled();
     await expect(button('Отменить')).toBeDisabled();
   } finally { release(); }
-  await checkProfile(page, role);
+  await checkProfile(page, role, site);
   expect(await verifier()).toBeUndefined();
   expect(calls).toMatchObject([{ action: 'bot-code' }, { action: 'bot-code' }, { action: 'verify', type: 'magiclink', token_hash: 'qa-hash' }]);
 }
 
 test('Telegram bot code, cancellation, renewal and login', async ({ page }) => botCode(page));
+test('reppyapp.ru restores an existing trainer through Telegram bot code', async ({ page }) => botCode(page, false, domain));
+
+test('reppyapp.ru connects Telegram from an email profile without OAuth', async ({ page, context }) => {
+  const calls = await mockAccount(context, 'trainer');
+  await page.addInitScript(session => {
+    if (location.origin === 'https://reppyapp.ru') localStorage.setItem('sb-qa-auth-token', JSON.stringify(session));
+  }, {
+    access_token: 'header.payload.signature', refresh_token: 'refresh', expires_in: 3600,
+    expires_at: Math.floor(Date.now() / 1000) + 3600, token_type: 'bearer',
+    user: { id: 'trainer-account', email: 'trainer@example.com', email_confirmed_at: '2026-12-01T10:00:00Z' },
+  });
+  await page.route('**/rpc/get_telegram_connection', route => route.fulfill({ json: [{ connected: false }] }));
+  await page.route('**/rpc/create_telegram_link_code', route => route.fulfill({ json: [{ code: 'qa-link' }] }));
+  await page.route('https://t.me/**', route => route.fulfill({ contentType: 'text/html', body: 'Telegram' }));
+  await page.goto(domain + '#/trainer/profile');
+  await page.getByRole('button', { name: 'Подключить Telegram' }).click();
+  await expect(page).toHaveURL('https://t.me/reppyappbot?start=qa-link');
+  expect(calls).toEqual([]);
+});
+
+test('reppyapp.ru preserves the invitation through Telegram code and waits for explicit acceptance', async ({ page, context }) => {
+  const calls = await mockAccount(context, 'student');
+  await page.route('https://qa.invalid/functions/v1/telegram-login-code', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ verifier: expect.stringMatching(/^[\w-]{43}$/), code: '01234567' });
+    return route.fulfill({ json: { tokenHash: 'qa-hash' } });
+  });
+  const inviteUrl = domain + '#/invite/' + invitation;
+  const begin = page.getByRole('button', { name: 'Войти по коду из Telegram' });
+  await page.goto(inviteUrl);
+  await expect(page.getByRole('heading', { name: names.trainer })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Принять через Telegram' })).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath('invite.png') });
+  await begin.click();
+  await page.getByRole('button', { name: 'Отменить' }).click();
+  await expect(page).toHaveURL(inviteUrl);
+  await begin.click();
+  await expect(page.getByRole('button', { name: 'Открыть @reppyappbot' })).toBeEnabled();
+  await page.reload();
+  await page.getByLabel('Код от @reppyappbot').fill('01234567');
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  const accept = page.getByRole('button', { name: 'Принять приглашение', exact: true });
+  await expect(accept).toBeEnabled();
+  await expect(page).toHaveURL(inviteUrl);
+  expect(calls.map(call => call.action)).toEqual(['verify']);
+  await page.screenshot({ path: test.info().outputPath('accept.png') });
+  await accept.click();
+  await expect(page).toHaveURL(domain + '#/student');
+  expect(calls.map(call => call.action)).toEqual(['verify', '/rest/v1/rpc/accept_student_invitation']);
+});
 
 test.describe('iPhone PWA', () => {
   test.use({ userAgent: devices['iPhone 13'].userAgent, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -215,6 +270,7 @@ test.describe('iPhone PWA', () => {
     await page.setViewportSize({ width: 360, height: 800 });
     await botCode(page, true);
   });
+  test('reppyapp.ru restores an existing student through Telegram bot code', async ({ page }) => botCode(page, true, domain));
 
   test('an expired form requests a fresh link before opening Telegram', async ({ page, context }) => {
     await mockAccount(context, 'trainer');

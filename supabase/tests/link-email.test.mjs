@@ -13,6 +13,9 @@ test('email link CORS allows the deployed site and excludes local origins', () =
   assert.equal(allowed('http://localhost:5187'), null);
   assert.equal(allowed(site + '.example.test'), null);
   assert.equal(allowed(site), site);
+  assert.equal(allowed('https://reppyapp.ru'), 'https://reppyapp.ru');
+  assert.equal(allowed('https://www.reppyapp.ru'), null);
+  assert.equal(allowed('https://reppyapp.ru.example.test'), null);
 });
 
 const address = 'student+training@example.test';

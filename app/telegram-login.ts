@@ -52,15 +52,23 @@ function isFresh(pending: PendingRedirect) {
 }
 const PAGES_REDIRECT_URI = 'https://temarmz.github.io/REPPY/';
 const TIMEWEB_ORIGIN = 'https://temarmz-reppy-fd37.twc1.net';
+const REPPY_ORIGIN = 'https://reppyapp.ru';
+
+// Use the bot until the new origin and callback are enabled in BotFather.
+export function telegramCodeOnly() {
+  return typeof window !== 'undefined' && window.location.origin === REPPY_ORIGIN;
+}
 
 export function invitationUrl(token: string) {
   const { origin, pathname } = window.location;
-  const base = origin === TIMEWEB_ORIGIN || origin === 'https://temarmz.github.io'
+  // Keep links usable in installed iPhone builds that only accept the previous hosts.
+  const base = origin === REPPY_ORIGIN || origin === TIMEWEB_ORIGIN || origin === 'https://temarmz.github.io'
     ? `${TIMEWEB_ORIGIN}/` : `${origin}${pathname}`;
   return `${base}#/invite/${encodeURIComponent(token)}`;
 }
 
 function telegramRedirectUri() {
+  if (telegramCodeOnly()) throw new Error('Войди по коду из Telegram.');
   return window.location.origin === TIMEWEB_ORIGIN ? `${TIMEWEB_ORIGIN}/` : PAGES_REDIRECT_URI;
 }
 
@@ -142,6 +150,7 @@ async function beginRedirectAuthorization(intent: RedirectIntent) {
 }
 
 async function redirectFlowEnabled(client: SupabaseClient) {
+  if (telegramCodeOnly()) throw new Error('Войди по коду из Telegram.');
   const config = await callTelegramAuth(client, { action: 'config' });
   return config.redirectFlowConfigured === true;
 }
