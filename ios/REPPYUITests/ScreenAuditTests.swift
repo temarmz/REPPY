@@ -263,7 +263,8 @@ final class ScreenAuditTests: XCTestCase {
             for _ in 0..<18 { if comment.exists && comment.isHittable { break }; app.swipeUp() }
             XCTAssertTrue(comment.waitForExistence(timeout: 10))
             XCTAssertTrue(comment.isHittable)
-            XCTAssertGreaterThanOrEqual(comment.frame.height, 44)
+            // XCTest can report 43.99997 pt for a 44 pt control after scrolling.
+            XCTAssertGreaterThanOrEqual(comment.frame.height, 44 - 0.001)
             XCTAssertLessThanOrEqual(comment.frame.maxX, app.frame.width)
             comment.tap()
             let field = app.textFields["Комментарий к упражнению"].firstMatch
@@ -965,7 +966,7 @@ final class ScreenAuditTests: XCTestCase {
         case "invite-ready":
             let field = app.textFields["Имя ученика"]
             XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); field.typeText("Демо ученик")
-            app.buttons["dismiss-keyboard"].firstMatch.tap(); app.buttons["Продолжить"].tap()
+            app.buttons["dismiss-keyboard"].firstMatch.tap(); app.buttons["Создать ссылку"].tap()
             XCTAssertTrue(app.staticTexts["Ссылка готова"].waitForExistence(timeout: 5))
         case "notes-conflict":
             let resolve = app.buttons["Выбрать версию"]
