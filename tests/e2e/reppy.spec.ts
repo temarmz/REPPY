@@ -243,7 +243,8 @@ test('светлая тема переключается из профиля, с
   await page.screenshot({ path: 'test-results/theme-light-assignment-edit.png', animations: 'disabled' });
   await page.getByRole('button', { name: 'Добавить упражнение' }).click();
   const lightAdd = page.getByRole('dialog', { name: 'Добавить упражнения' }).getByRole('button', { name: 'Добавить Жим лёжа', exact: true });
-  await expect(lightAdd).toHaveCSS('background-color', 'rgb(247, 248, 243)');
+  // The picker action uses --button-bg, distinct from the input surface checked above.
+  await expect(lightAdd).toHaveCSS('background-color', 'rgba(25, 35, 23, 0.08)');
   await expect(lightAdd).toHaveCSS('color', 'rgb(48, 56, 46)');
   await page.getByRole('button', { name: 'Готово' }).click();
 
