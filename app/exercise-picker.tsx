@@ -191,9 +191,11 @@ export function ExercisePicker({
         <ActionButton type="submit" disabled={Boolean(customError)}>{editingExercise ? 'Сохранить изменения' : library ? 'Сохранить упражнение' : 'Сохранить и добавить'}</ActionButton>
         <ActionButton variant="secondary" onClick={resetCustomForm}>{library ? 'К библиотеке' : 'К выбору упражнений'}</ActionButton>
       </Form> : <>
-        <Input ref={pickerSearch} className="text-input search-input" type="search" aria-label="Поиск упражнений" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Упражнение, мышца или инвентарь" />
-        <Field label="Мышечная группа"><Select aria-label="Мышечная группа" value={selectedMuscle} onChange={(event) => setSelectedMuscle(event.target.value as typeof selectedMuscle)}><SelectOption value="all">Все</SelectOption>{muscleGroups.map((muscle) => <SelectOption key={muscle} value={muscle}>{muscle}</SelectOption>)}</Select></Field>
-        {onCreateCustom && <ActionButton variant="secondary" icon="plus" ref={createButton} onClick={startCustomExercise}>Создать своё упражнение</ActionButton>}
+        <Input ref={pickerSearch} className="text-input search-input" type="search" aria-label="Поиск упражнений" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={library ? "Упражнение, мышца или инвентарь" : "Поиск упражнений"} aria-description="По названию, мышце или инвентарю" />
+        <Field label="Мышечная группа"><Select aria-label="Мышечная группа" value={selectedMuscle} onChange={(event) => setSelectedMuscle(event.target.value as typeof selectedMuscle)}><SelectOption value="all">{library ? 'Все' : 'Все мышцы'}</SelectOption>{muscleGroups.map((muscle) => <SelectOption key={muscle} value={muscle}>{muscle}</SelectOption>)}</Select></Field>
+        {onCreateCustom && <ActionButton variant="secondary" icon="plus" ref={createButton} onClick={startCustomExercise} aria-label="Создать своё упражнение">
+          <Inline>Создать<Inline className="picker-create-suffix"> своё упражнение</Inline></Inline>
+        </ActionButton>}
         <Box className="picker-list">
           {filtered.map((exercise) => {
             const count = exercises.filter((item) => item.exerciseId === exercise.id).length;

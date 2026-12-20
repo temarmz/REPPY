@@ -3,9 +3,7 @@ name: REPPY iOS
 on:
   pull_request:
     paths: ['ios/**', 'app/reppy-data.ts', 'app/ui/tokens.css', '.github/workflows/ios.yml', 'package.json', 'package-lock.json']
-  push:
-    branches: ['main']
-    paths: ['ios/**', 'app/reppy-data.ts', 'app/ui/tokens.css', '.github/workflows/ios.yml', 'package.json', 'package-lock.json']
+  workflow_call:
   workflow_dispatch:
 
 permissions:

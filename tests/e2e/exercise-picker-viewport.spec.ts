@@ -82,3 +82,47 @@ for (const theme of ['dark', 'light']) {
     await expect(picker).toHaveCount(0);
   });
 }
+
+for (const role of ['trainer', 'student'] as const) {
+  for (const theme of ['light', 'dark']) {
+    const width = role === 'trainer' ? 360 : 390;
+    test(`keyboard leaves room for three exercise rows: ${role}, ${theme}, ${width}`, async ({ page }) => {
+      const data = createInitialState();
+      data.loggedIn = true;
+      data.role = role;
+      await page.addInitScript(({ data, theme }) => {
+        localStorage.setItem('reppy-demo-v0', JSON.stringify(data));
+        localStorage.setItem('reppy-ui:theme', theme);
+      }, { data, theme });
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(role === 'trainer' ? '/#/trainer/clients/artem/assign/new' : '/#/student/workout/assignment-artem-push-today');
+      await page.getByRole('button', { name: 'Добавить упражнение', exact: true }).click();
+      const picker = page.getByRole('dialog', { name: 'Добавить упражнения' });
+      const search = picker.getByRole('searchbox', { name: 'Поиск упражнений' });
+      await search.focus();
+      await page.evaluate(() => {
+        Object.defineProperty(window.visualViewport!, 'height', { configurable: true, value: 460 });
+        window.visualViewport!.dispatchEvent(new Event('resize'));
+      });
+      const list = picker.locator('.picker-list');
+      await expect.poll(() => list.evaluate(node => node.clientHeight)).toBeGreaterThanOrEqual(192);
+      await expect(search).toBeFocused();
+      await expect(list.locator('.picker-exercise-row').nth(2)).toBeInViewport({ ratio: 1 });
+      await expect(picker.getByRole('button', { name: 'Закрыть' })).toBeVisible();
+      await list.evaluate(node => { node.scrollTop = node.scrollHeight; });
+      await expect(list.locator('.picker-exercise-row').last()).toBeInViewport({ ratio: 1 });
+      await search.fill('Жим лёжа');
+      const add = picker.getByRole('button', { name: 'Добавить Жим лёжа', exact: true });
+      await add.click();
+      await expect(picker.getByRole('button', { name: 'Убрать Жим лёжа', exact: true })).toBeEnabled();
+      await expect(search).toHaveValue('Жим лёжа');
+      await picker.getByRole('combobox', { name: 'Мышечная группа' }).selectOption('Ягодицы');
+      await expect(picker.getByText('Ничего не найдено.', { exact: false })).toBeVisible();
+      const done = picker.getByRole('button', { name: 'Готово', exact: true });
+      const bounds = await done.boundingBox();
+      expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(460);
+      await done.click();
+      await expect(picker).toHaveCount(0);
+    });
+  }
+}

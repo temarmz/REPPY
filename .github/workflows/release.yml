@@ -1,0 +1,74 @@
+name: REPPY release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reppy-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    uses: ./.github/workflows/deploy-pages.yml
+  ios:
+    uses: ./.github/workflows/ios.yml
+
+  publish:
+    needs: [web, ios]
+    if: github.ref == 'refs/heads/main' && needs.web.result == 'success' && needs.ios.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the tested revision with public production settings
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          npm run build:pages
+          node scripts/check-universal-links.mjs
+          node scripts/release-artifact.mjs create
+          node scripts/prepare-timeweb.mjs
+          (cd work/timeweb && npm ci --offline && npm run build:pages)
+          node scripts/release-artifact.mjs verify work/timeweb/pages-dist
+
+      - uses: actions/checkout@v7
+        with:
+          ref: timeweb-production
+          path: deployment
+      - name: Publish only if the tested commit is still main
+        working-directory: deployment
+        run: |
+          mv site "$RUNNER_TEMP/previous-site"
+          mv ../work/timeweb/{site,package.json,package-lock.json} .
+          git add -A -- site package.json package-lock.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish tested REPPY $GITHUB_SHA"
+          test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          git push origin HEAD:refs/heads/timeweb-production
+
+      - name: Confirm the exact build on reppyapp.ru
+        run: |
+          for attempt in {1..30}; do
+            if curl -fsS --max-time 8 -H 'Cache-Control: no-cache' "https://reppyapp.ru/release.json?run=$GITHUB_RUN_ID-$attempt" |
+                cmp -s pages-dist/release.json -; then
+              node scripts/check-universal-links.mjs --live
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Timeweb did not serve the expected release"
+          exit 1

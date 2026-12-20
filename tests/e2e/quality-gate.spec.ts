@@ -168,8 +168,6 @@ test('empty data has actionable trainer and student states', async ({ page }, te
   await page.getByRole('button', { name: 'Готово', exact: true }).click();
   await page.getByRole('button', { name: /Ричард: тестовая ссылка/ }).click();
   await page.getByRole('button', { name: 'Создать новую ссылку приглашения' }).click();
-  await page.getByRole('button', { name: 'Создать ссылку', exact: true }).click();
-  const link = await page.getByRole('main').getByRole('status').innerText();
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'share', { configurable: true, value: async ({ url }: ShareData) => {
       document.body.dataset.sharedUrl = url;
@@ -178,6 +176,8 @@ test('empty data has actionable trainer and student states', async ({ page }, te
       writeText: async (url: string) => { document.body.dataset.copiedUrl = url; },
     } });
   });
+  await page.getByRole('button', { name: 'Создать ссылку', exact: true }).click();
+  const link = await page.getByRole('main').getByRole('status').innerText();
   await page.getByRole('button', { name: 'Поделиться', exact: true }).click();
   await expect(page.locator('body')).toHaveAttribute('data-shared-url', link);
   await page.getByRole('button', { name: 'Скопировать ссылку' }).click();

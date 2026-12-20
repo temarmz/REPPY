@@ -37,7 +37,7 @@ export default defineConfig({
     },
     {
       name: 'iphone-webkit',
-      testMatch: [qualityGate, telegramMobile, '**/email-auth.spec.ts'],
+      testMatch: [qualityGate, telegramMobile, '**/email-auth.spec.ts', '**/exercise-picker-viewport.spec.ts'],
       use: {
         ...devices['iPhone 13'],
         ...mobile,

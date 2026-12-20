@@ -543,6 +543,7 @@ export function SupabaseInvitationScreen({
           <EmailAccess key={String(login)} header={invitationHeader} beforeSend={() => onPreview(token)}
             initialName={login ? undefined : preview.studentName} onVerified={onVerified}>
             <ActionButton variant="secondary" onClick={() => setLogin(!login)}>{login ? 'Я новый ученик' : 'Уже есть аккаунт? Войти'}</ActionButton>
+            {directCode && <Paragraph className="auth-description">Код от бота подходит тем, кто уже подключил Telegram к REPPY.</Paragraph>}
             <ActionButton variant="secondary" onClick={() => directCode ? setShowCode(true) : setOther(true)}>
               {directCode ? 'Войти по коду из Telegram' : 'Telegram и другие способы'}
             </ActionButton>

@@ -253,6 +253,36 @@ test('an old invitation goes straight to reppyapp.ru with its query and token in
   expect(previewOrigins).toEqual([new URL(domain).origin]);
 });
 
+for (const share of [true, false]) {
+  test(`invitation actions clear the bottom navigation, native share: ${share}`, async ({ page }) => {
+    await page.setViewportSize(share ? { width: 360, height: 640 } : { width: 390, height: 664 });
+    await signedInTrainer(page);
+    await page.route('**/rpc/create_student_with_invitation', route =>
+      route.fulfill({ json: { token: invitation, studentId: 'invited', relationshipId: 'new-relation', expiresAt } }));
+    await page.goto(domain + '#/trainer/clients/invite');
+    await page.evaluate(enabled => {
+      Object.defineProperty(navigator, 'share', { value: enabled ? async () => {} : undefined });
+      Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    }, share);
+    await page.getByLabel('Имя ученика').fill('Александра Петрова-Севастьянова');
+    await page.getByRole('button', { name: 'Создать ссылку' }).click();
+    const actions = page.locator('.invite-actions button');
+    await expect(actions).toHaveCount(share ? 2 : 1);
+    await expect(page.getByRole('button', { name: 'Поделиться' })).toHaveCount(share ? 1 : 0);
+    // A Playwright click would automatically scroll and hide the original defect.
+    await expect.poll(() => actions.evaluateAll(buttons => buttons.every(button => {
+      const { left, width, top, bottom } = button.getBoundingClientRect();
+      return [top + 6, bottom - 6].every(y => button.contains(document.elementFromPoint(left + width / 2, y)));
+    }))).toBe(true);
+    await page.getByRole('button', { name: 'Скопировать ссылку' }).click();
+    await expect(page.getByRole('alert')).toContainText('Не удалось скопировать');
+    await expect.poll(() => page.locator('.invite-link').evaluate(block => {
+      const { left, width, top, bottom } = block.getBoundingClientRect();
+      return [top + 6, bottom - 6].every(y => block.contains(document.elementFromPoint(left + width / 2, y)));
+    })).toBe(true);
+  });
+}
+
 test('trainer shares a canonical invitation, student signs in by Telegram code and accepts it', async ({ browser, page, context }) => {
   // A separate browser context keeps the student's credentials independent of the trainer.
   const trainer = await browser.newContext({ serviceWorkers: 'block' });

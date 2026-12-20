@@ -55,7 +55,7 @@ Production workflow шифрует весь архив AES-256-GCM до загр
 
 `backup:create` теперь создаёт format v2: дополнительно `platform-hooks.sql` с триггером `on_auth_user_created` и четырьмя REPPY Storage policies. Стандартный dump их не включает, поскольку они прикреплены к управляемым схемам Auth/Storage. `backup:verify` проверяет наличие обязательных файлов и их SHA-256. Проверка v1 возможна для старых архивов, но для нового массового теста нужен v2. Сами Auth/Storage таблицы на hosted создаёт Supabase, их нельзя заменять самодельной схемой.
 
-В Web CI интеграция Supabase с локальным restore-drill, WebKit operations со статическим rollback-drill и две части Playwright выполняются параллельно. Обычная публикация ждёт все эти задачи. При `[publish-now]` за публикацию отвечает отдельный workflow. CI сохраняет диагностические отчёты по отдельным задачам. SQL dumps и backup с данными в отчёты не входят.
+В Web CI интеграция Supabase с локальным restore-drill, WebKit operations со статическим rollback-drill и две части Playwright выполняются параллельно. Публикацией на Timeweb управляет [REPPY release](../.github/workflows/release.yml). Для одного коммита `main` должны успешно завершиться все задачи Web CI и REPPY iOS. Порядок проверки релиза описан в [README](../README.md). CI сохраняет диагностические отчёты без SQL-дампов и резервных копий.
 
 Повторяемая локальная репетиция:
 

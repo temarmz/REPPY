@@ -1,6 +1,6 @@
 import { ListRow, Badge } from './ui/patterns';
 import { Page, Section, Form, Paragraph, Box, Heading, Output, Inline } from './ui/elements';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   dateKey,
   getExerciseSetPlans,
@@ -48,6 +48,15 @@ export function InviteStudent({
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const actions = useRef<HTMLDivElement>(null);
+  const manualLink = useRef<HTMLDivElement>(null);
+  const hasShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+  useEffect(() => {
+    if (!created) return;
+    const target = error ? manualLink : actions;
+    const frame = requestAnimationFrame(() => target.current?.scrollIntoView({ block: 'nearest' }));
+    return () => cancelAnimationFrame(frame);
+  }, [created, error]);
   const inviteUrl = created && typeof window !== 'undefined'
     ? created.token
       ? invitationUrl(created.token)
@@ -111,7 +120,7 @@ export function InviteStudent({
 
   return (
     <Page className="content-page narrow-page">
-      <PageHeader back="/trainer/clients" eyebrow="Новый участник команды" title={created ? 'ССЫЛКА ГОТОВА' : 'ПРИГЛАСИТЬ УЧЕНИКА'} />
+      <PageHeader back="/trainer/clients" eyebrow={created ? undefined : 'Новый участник команды'} title={created ? 'ССЫЛКА ГОТОВА' : 'ПРИГЛАСИТЬ УЧЕНИКА'} />
       {!created ? (
         <Form className="form-card" onSubmit={event => { event.preventDefault(); void create(); }}>
           <TextField id="student-name" label="Имя ученика" readOnly={Boolean(existing)} disabled={busy} maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="Например, Сергей" autoFocus />
@@ -122,11 +131,15 @@ export function InviteStudent({
       ) : (
         <Section className="invite-ready">
           <Heading>{created.student.name} почти в команде</Heading>
-          <Paragraph>Отправь эту одноразовую ссылку ученику{created.expiresAt ? ` — она действует 48 часов, до ${new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long', timeStyle: 'short' }).format(new Date(created.expiresAt))}` : ''}.</Paragraph>
-          <Output>{inviteUrl}</Output>
-          {error && <FormError>{error}</FormError>}
-          <ActionButton icon="arrow-up-right" onClick={share}>Поделиться</ActionButton>
-          <ActionButton variant="secondary" icon={copied ? 'check' : 'copy'} onClick={copy}>{copied ? 'Ссылка скопирована' : 'Скопировать ссылку'}</ActionButton>
+          <Paragraph>Отправь ученику одноразовую ссылку{created.expiresAt ? `. Она действует до ${new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date(created.expiresAt))}` : ''}.</Paragraph>
+          <Box ref={actions} className="invite-actions">
+            {hasShare && <ActionButton icon="arrow-up-right" onClick={share}>Поделиться</ActionButton>}
+            <ActionButton variant={hasShare ? 'secondary' : 'primary'} icon={copied ? 'check' : 'copy'} onClick={copy}>{copied ? 'Ссылка скопирована' : 'Скопировать ссылку'}</ActionButton>
+          </Box>
+          <Box ref={manualLink} className="invite-link">
+            <Output>{inviteUrl}</Output>
+            {error && <FormError>{error}</FormError>}
+          </Box>
           <ActionButton variant="secondary" icon="check" onClick={() => go('/trainer/clients')}>Готово</ActionButton>
         </Section>
       )}
