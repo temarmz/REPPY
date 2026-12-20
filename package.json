@@ -1,0 +1,8 @@
+{
+  "name": "reppy-timeweb",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build:pages": "node -e \"require('node:fs').cpSync('site','pages-dist',{recursive:true})\""
+  }
+}
