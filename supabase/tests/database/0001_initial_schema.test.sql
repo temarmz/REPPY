@@ -104,7 +104,7 @@ select is(
 
 select is(
   (select count(*)::integer from public.exercise_definitions where owner_id is null and archived_at is null),
-  119,
+  131,
   'the canonical active exercise library is installed'
 );
 
