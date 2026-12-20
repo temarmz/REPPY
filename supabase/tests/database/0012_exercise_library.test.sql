@@ -1,23 +1,42 @@
 begin;
 
-select plan(10);
+select plan(12);
+
+select is(
+  (select count(*)::integer from public.exercise_definitions
+   where id between '00000000-0000-4000-8000-000000001120' and '00000000-0000-4000-8000-000000001131'
+     and owner_id is null and archived_at is null and equipment = 'Свой вес' and load_mode = 'bodyweight'
+     and primary_muscle = muscle_groups[1]
+     and measure_type::text = case when slug in ('mountain-climber', 'hollow-body-hold', 'wall-sit')
+       then 'duration' else 'reps' end),
+  12,
+  'bodyweight additions use the correct tracking mode and primary muscle'
+);
+
+select is(
+  (select count(*)::integer from public.exercise_definitions
+   where owner_id is null and archived_at is null and measure_type = 'duration'
+     and slug in ('mountain-climber', 'hollow-body-hold', 'wall-sit')),
+  3,
+  'all three timed exercises are selectable'
+);
 
 select is(
   (select count(*)::integer from public.exercise_definitions where owner_id is null and archived_at is null),
-  119,
+  131,
   'system exercise library contains the complete active set'
 );
 
 select is(
   (select count(distinct slug)::integer from public.exercise_definitions where owner_id is null and archived_at is null),
-  119,
+  131,
   'system exercise slugs are unique'
 );
 
 select is(
   (select count(distinct lower(btrim(name)))::integer
    from public.exercise_definitions where owner_id is null and archived_at is null),
-  119,
+  131,
   'active system exercise names are unique after trimming and case folding'
 );
 
