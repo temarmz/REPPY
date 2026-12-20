@@ -514,12 +514,16 @@ test('open a student invitation from the login screen', async ({ page }, info) =
   await page.getByRole('button', { name: 'Ученик по приглашению' }).click();
   const link = page.getByLabel('Вставь ссылку от тренера');
   await expect(link).toBeFocused();
-  await link.fill('https://app.test/__email__#/invite/broken');
-  await link.press('Enter');
-  await expect(link).toHaveAttribute('aria-invalid', 'true');
-  await expect(page.getByRole('alert')).toContainText('Вставь полную ссылку');
+  for (const invalid of ['https://reppyapp.ru/#/invite/broken', 'https://reppyapp.ru.example.org/#/invite/' + token,
+    'https://app.test/__email__#/invite/' + token]) {
+    await link.fill(invalid);
+    await link.press('Enter');
+    await expect(link).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByRole('alert')).toContainText('Вставь полную ссылку');
+    expect(calls).not.toContain('get_student_invitation_preview');
+  }
   await page.screenshot({ path: info.outputPath('manual-invite.png'), scale: 'css', animations: 'disabled' });
-  await link.fill('https://app.test/__email__#/invite/' + token);
+  await link.fill('https://reppyapp.ru/#/invite/' + token);
   await link.press('Enter');
   await expect(page.getByRole('heading', { name: 'Александра Севастьянова' })).toBeVisible();
   await expect(page.getByLabel('Имя и фамилия')).toHaveValue('Александр');

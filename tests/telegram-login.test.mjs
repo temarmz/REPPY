@@ -3,6 +3,9 @@ import test from 'node:test';
 
 import { acceptInvitationWithTelegram, completeTelegramTrainerRegistration, completeTelegramRedirect, restoreTelegramCallbackRoute, telegramSignIn } from '../app/telegram-login.ts';
 
+const local = 'http://localhost:5173/';
+const callback = 'https://reppyapp.ru/';
+
 function installTelegramWindow(result = 'telegram-id-token', { replacePopupProxy = false } = {}) {
   const popup = {
     closed: false,
@@ -14,8 +17,11 @@ function installTelegramWindow(result = 'telegram-id-token', { replacePopupProxy
     screenX: 0,
     outerWidth: 390,
     screen: { height: 844 },
-    location: { origin: 'https://temarmz.github.io', pathname: '/REPPY/' },
-    open: () => popup,
+    location: new URL(local),
+    open(url) {
+      assert.equal(new URL(url).searchParams.get('redirect_uri'), callback);
+      return popup;
+    },
     setInterval,
     clearInterval,
     setTimeout,
@@ -112,7 +118,7 @@ test('мобильный вход использует полный redirect с 
   t.after(() => { globalThis.window = previousWindow; });
   globalThis.window = {
     location: {
-      origin: 'https://temarmz.github.io', pathname: '/REPPY/', search: '', hash: '#/auth/sign-in',
+      origin: new URL(local).origin, pathname: '/', search: '', hash: '#/auth/sign-in',
       assign(value) { assigned = value; },
     },
     sessionStorage: {
@@ -132,19 +138,18 @@ test('мобильный вход использует полный redirect с 
   const url = new URL(assigned);
   assert.equal(url.origin, 'https://oauth.telegram.org');
   assert.equal(url.searchParams.get('response_type'), 'code');
-  assert.equal(url.searchParams.get('redirect_uri'), 'https://temarmz.github.io/REPPY/');
+  assert.equal(url.searchParams.get('redirect_uri'), callback);
   assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
   assert.ok(url.searchParams.get('code_challenge'));
   assert.equal(popupOpened, false);
   assert.ok(values.get('reppy-telegram-oidc'));
 });
 
-test('Timeweb invitation returns to the same site and exchanges the code with the same redirect URI', async (t) => {
+test('local invitation uses the canonical Telegram callback for both authorization and exchange', async (t) => {
   const previousWindow = globalThis.window;
   t.after(() => { globalThis.window = previousWindow; });
-  const callback = 'https://temarmz-reppy-fd37.twc1.net/';
   const invitationHash = '#/invite/qa-invitation';
-  const location = new URL(`${callback}${invitationHash}`);
+  const location = new URL(`${local}${invitationHash}`);
   let assigned;
   location.assign = url => { assigned = new URL(url); };
   const values = new Map();
@@ -177,12 +182,12 @@ test('Timeweb invitation returns to the same site and exchanges the code with th
 
   assert.equal(await acceptInvitationWithTelegram(client, 'qa-invitation'), false);
   assert.equal(assigned.searchParams.get('redirect_uri'), callback);
-  location.href = `${callback}?code=qa-code&state=${assigned.searchParams.get('state')}`;
+  location.href = `${local}?code=qa-code&state=${assigned.searchParams.get('state')}`;
   restoreTelegramCallbackRoute();
   assert.equal(location.hash, invitationHash);
   await completeTelegramRedirect(client);
   assert.deepEqual(actions, ['config', 'exchange-code', 'accept-student-invitation']);
-  assert.equal(location.href, `${callback}${invitationHash}`);
+  assert.equal(location.href, `${local}${invitationHash}`);
   assert.equal(values.size, 0);
 });
 
@@ -202,7 +207,7 @@ test('Telegram redirect restores its route and clears callback credentials witho
   const pending = { action: 'login', state: 'qa-state', nonce: 'qa-nonce', verifier: 'qa-verifier',
     returnHash: '#/auth/sign-in', startedAt: Date.now() };
   let stored = JSON.stringify(pending);
-  const location = new URL('https://temarmz.github.io/REPPY/?code=qa-code&state=qa-state');
+  const location = new URL(local + '?code=qa-code&state=qa-state');
   const history = {
     state: { reppyIndex: 7, reppyModal: 'old-modal' },
     replaceState(state, _unused, url) { this.state = state; location.href = new URL(url, location).href; },

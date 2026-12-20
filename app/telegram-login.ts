@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { replaceHistoryEntry } from './browser-history.ts';
+import { REPPY_WEB_URL } from './invitation-link.ts';
+export { invitationUrl } from './invitation-link.ts';
 
 export type PendingTelegramRegistration = {
   registrationToken?: string;
@@ -50,26 +52,15 @@ function isFresh(pending: PendingRedirect) {
   const age = Date.now() - pending.startedAt;
   return Number.isFinite(pending.startedAt) && age >= 0 && age < REDIRECT_LIFETIME;
 }
-const PAGES_REDIRECT_URI = 'https://temarmz.github.io/REPPY/';
-const TIMEWEB_ORIGIN = 'https://temarmz-reppy-fd37.twc1.net';
-const REPPY_ORIGIN = 'https://reppyapp.ru';
 
 // Use the bot until the new origin and callback are enabled in BotFather.
 export function telegramCodeOnly() {
-  return typeof window !== 'undefined' && window.location.origin === REPPY_ORIGIN;
-}
-
-export function invitationUrl(token: string) {
-  const { origin, pathname } = window.location;
-  // Keep links usable in installed iPhone builds that only accept the previous hosts.
-  const base = origin === REPPY_ORIGIN || origin === TIMEWEB_ORIGIN || origin === 'https://temarmz.github.io'
-    ? `${TIMEWEB_ORIGIN}/` : `${origin}${pathname}`;
-  return `${base}#/invite/${encodeURIComponent(token)}`;
+  return typeof window !== 'undefined' && window.location.origin + '/' === REPPY_WEB_URL;
 }
 
 function telegramRedirectUri() {
   if (telegramCodeOnly()) throw new Error('Войди по коду из Telegram.');
-  return window.location.origin === TIMEWEB_ORIGIN ? `${TIMEWEB_ORIGIN}/` : PAGES_REDIRECT_URI;
+  return REPPY_WEB_URL;
 }
 
 // OAuth client IDs are public identifiers. Keeping this value in the browser
@@ -199,12 +190,11 @@ async function authorizeTelegram() {
   const left = Math.max(0, window.screenX + (window.outerWidth - width) / 2);
   const top = Math.max(0, (window.screen.height - height) / 2);
   const nonce = randomNonce();
-  const redirectUri = `${window.location.origin}${window.location.pathname}`;
   const authUrl = new URL('https://oauth.telegram.org/auth');
   authUrl.search = new URLSearchParams({
     response_type: 'post_message',
     client_id: String(TELEGRAM_OIDC_CLIENT_ID),
-    redirect_uri: redirectUri,
+    redirect_uri: telegramRedirectUri(),
     scope: 'openid profile telegram:bot_access',
     nonce,
     lang: 'ru',

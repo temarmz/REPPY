@@ -125,13 +125,13 @@ cp .env.example .env.local
 
 Для hosted-проекта те же публичные значения находятся в диалоге Connect или Supabase Dashboard → Settings → API Keys. `service_role` в `.env.local` добавлять нельзя. Значение `TELEGRAM_OIDC_CLIENT_SECRET` хранится только в секретах Edge Functions. Идентификатор клиента Telegram публичный.
 
-Основной адрес веба — [reppyapp.ru](https://reppyapp.ru/). Резервный адрес [Timeweb](https://temarmz-reppy-fd37.twc1.net/) открывает то же приложение и рабочий Supabase. У каждого домена свои сессия, локальные черновики и хранилище браузера. Завершите начатую тренировку на прежнем сайте до перехода. Почтовый поддомен `auth.reppyapp.ru` остаётся у Resend.
+Единственный рабочий адрес веба — [reppyapp.ru](https://reppyapp.ru/). Публикуйте одну сборку в Timeweb. При смене домена нужно заново войти и добавить новую иконку на экран «Домой». Локальные черновики между доменами не переносятся. Почтовый поддомен `auth.reppyapp.ru` остаётся у Resend.
 
-На новом домене для действующего аккаунта доступен вход по восьмизначному коду из Telegram. После запуска бота нужно вернуться в ту же вкладку. Для подключения прямого Telegram OpenID сначала укажите в BotFather Trusted Origin `https://reppyapp.ru` и Redirect URI `https://reppyapp.ru/`, затем обновите `telegramCodeOnly` и `telegramRedirectUri` в `app/telegram-login.ts` и проверьте возврат в браузере. Сохраните прежние настройки Timeweb, GitHub Pages и callback iPhone `reppy://auth/telegram`. На сервере допустимы только точные адреса из `_shared/telegram-web.ts` и `telegram-auth/redirects.ts`. При изменении домена проверяйте CORS у `link-email`, `telegram-auth`, `telegram-login-code` и `telegram-notifications`.
+На новом домене для действующего аккаунта доступен вход по восьмизначному коду из Telegram. После запуска бота нужно вернуться в ту же вкладку. Для подключения прямого Telegram OpenID сначала укажите в BotFather Trusted Origin `https://reppyapp.ru` и Redirect URI `https://reppyapp.ru/`, затем обновите `telegramCodeOnly` и `telegramRedirectUri` в `app/telegram-login.ts` и проверьте возврат в браузере. Сохраните callback iPhone `reppy://auth/telegram`. На сервере допустимы только точные адреса из `_shared/telegram-web.ts` и `telegram-auth/redirects.ts`. При изменении домена проверяйте CORS у `link-email`, `telegram-auth`, `telegram-login-code` и `telegram-notifications`.
 
-Веб принимает приглашения с обоих адресов. До обновления парсера ссылок на iPhone приглашения и кнопка бота ведут на технический домен Timeweb.
+Веб, iPhone и бот создают ссылки только на https://reppyapp.ru/. Старые приглашения можно вставить в разделе «Ученик по приглашению». Для Supabase Auth используйте Site URL `https://reppyapp.ru/`, исключите старые домены из Redirect URLs.
 
-Для GitHub Pages добавьте `VITE_SUPABASE_URL` и `VITE_SUPABASE_PUBLISHABLE_KEY` как Repository variables в Settings → Secrets and variables → Actions → Variables. Workflow передаёт их только финальной production-сборке; E2E по-прежнему проверяет изолированный демо-режим.
+Для сборки в CI добавьте `VITE_SUPABASE_URL` и `VITE_SUPABASE_PUBLISHABLE_KEY` как Repository variables в Settings → Secrets and variables → Actions → Variables. Workflow передаёт их только финальной production-сборке; E2E по-прежнему проверяет изолированный демо-режим.
 
 ## Серверная доставка Telegram
 

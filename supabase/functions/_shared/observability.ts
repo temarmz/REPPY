@@ -22,7 +22,7 @@ export function observeHandler(
       return new Response(response.body, { status: response.status, headers });
     } catch {
       console.error(JSON.stringify({ ...base, status: 500, code: 'UNHANDLED', durationMs: Math.round(performance.now() - started) }));
-      const headers = corsHeaders?.(request) ?? new Headers({ 'Access-Control-Allow-Origin': 'https://temarmz.github.io' });
+      const headers = corsHeaders?.(request) ?? new Headers();
       headers.set('Access-Control-Expose-Headers', 'x-reppy-operation-id');
       headers.set('x-reppy-operation-id', operationId);
       return Response.json({ code: 'internal_error', operationId }, { status: 500, headers });

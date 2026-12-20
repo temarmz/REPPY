@@ -1,22 +1,6 @@
 import { observeHandler } from '../_shared/observability.ts'
+import { telegramCorsHeaders as notificationCorsHeaders } from '../_shared/telegram-web.ts'
 import { createClient } from 'jsr:@supabase/supabase-js@2'
-
-const webOrigins = new Set([
-  'https://reppyapp.ru',
-  'https://temarmz-reppy-fd37.twc1.net',
-  'https://temarmz.github.io',
-])
-
-function notificationCorsHeaders(request: Request): Headers {
-  const headers = new Headers({
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    Vary: 'Origin',
-  })
-  const origin = request.headers.get('Origin')
-  if (origin && webOrigins.has(origin)) headers.set('Access-Control-Allow-Origin', origin)
-  return headers
-}
 
 function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   return Response.json(body, { status })

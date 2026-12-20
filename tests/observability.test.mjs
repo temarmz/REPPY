@@ -9,6 +9,7 @@ test('server logs sanitize failure and correlate request and release', async () 
     const handler = observeHandler('test', async () => { throw new Error('Bearer secret person@example.com https://private'); });
     const response = await handler(new Request('https://example.test?token=private', { headers: { 'x-client-info': `reppy/${release} request/${id}`, authorization: 'Bearer secret' } }));
     assert.equal(response.status, 500);
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), null);
     const entry = JSON.parse(logs[0]);
     assert.equal(entry.clientRequestId, id); assert.equal(entry.release, release);
     assert.equal(response.headers.get('x-reppy-operation-id'), entry.operationId);

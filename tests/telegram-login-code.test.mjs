@@ -8,7 +8,7 @@ const env = {
   SUPABASE_URL: 'https://backend.test', SUPABASE_SERVICE_ROLE_KEY: 'test-service',
   TELEGRAM_BOT_TOKEN: 'test-bot', TELEGRAM_WEBHOOK_SECRET: 'test-webhook',
 };
-const origin = 'https://temarmz-reppy-fd37.twc1.net';
+const origin = 'https://reppyapp.ru';
 const user = { id: '00000000-0000-4000-8000-000000000042', email: 'account@example.test' };
 const verifier = Buffer.alloc(32, 42).toString('base64url');
 const digest = createHash('sha256').update(verifier).digest();
@@ -171,6 +171,7 @@ test('a mismatched Supabase link owner cannot receive a token or reuse the spent
   const code = await f.requestCode();
   const result = await f.confirm(code);
   assert.equal(result.status, 500);
+  assert.equal(result.headers.get('Access-Control-Allow-Origin'), origin);
   assert.doesNotMatch(await result.text(), /session-hash|tokenHash/);
   assert.equal((await f.confirm(code)).status, 400);
   assert.equal(f.auth.length, 2);

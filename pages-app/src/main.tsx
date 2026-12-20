@@ -7,17 +7,29 @@ import { recordUiError } from '../../app/ui-error-diagnostics';
 import { hasTelegramRedirectCallback, restoreTelegramCallbackRoute } from '../../app/telegram-login';
 import { pendingTelegramCode, resetTelegramCode } from '../../app/telegram-code';
 import { replaceHistoryEntry } from '../../app/browser-history';
+import { LEGACY_WEB_ORIGIN, REPPY_WEB_URL } from '../../app/invitation-link';
 
-restoreTelegramCallbackRoute();
-if (hasTelegramRedirectCallback()) resetTelegramCode();
-if ((!location.hash || location.hash === '#/') && pendingTelegramCode()) {
-  replaceHistoryEntry({}, location.pathname + location.search + '#/auth/sign-in');
-}
+if (location.origin === LEGACY_WEB_ORIGIN) {
+  // Preserve old invitation fragments before auth or navigation can alter them.
+  location.replace(REPPY_WEB_URL + location.search + location.hash);
+} else {
+  restoreTelegramCallbackRoute();
+  if (hasTelegramRedirectCallback()) resetTelegramCode();
+  if ((!location.hash || location.hash === '#/') && pendingTelegramCode()) {
+    replaceHistoryEntry({}, location.pathname + location.search + '#/auth/sign-in');
+  }
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  void navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {
-    // Private browsing may disable Cache Storage. Keep the online app usable.
-  });
+  if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+    void navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {
+      // Private browsing may disable Cache Storage. Keep the online app usable.
+    });
+  }
+
+  createRoot(document.getElementById('root')!, { onCaughtError: () => {}, onUncaughtError: () => recordUiError(), onRecoverableError: () => recordUiError() }).render(
+    <StrictMode>
+      <AppEntry />
+    </StrictMode>,
+  );
 }
 
 function AppEntry() {
@@ -30,9 +42,3 @@ function AppEntry() {
   }, []);
   return <AppErrorBoundary><ReppyApp /></AppErrorBoundary>;
 }
-
-createRoot(document.getElementById('root')!, { onCaughtError: () => {}, onUncaughtError: () => recordUiError(), onRecoverableError: () => recordUiError() }).render(
-  <StrictMode>
-    <AppEntry />
-  </StrictMode>,
-);

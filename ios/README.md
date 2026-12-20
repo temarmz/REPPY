@@ -42,8 +42,8 @@ open ios/REPPY.xcodeproj
 
 | Поле | Значение |
 | --- | --- |
-| Trusted Origins веб-виджета | `https://temarmz.github.io` — без пути `/REPPY/` |
-| Redirect URI веба | `https://temarmz.github.io/REPPY/` |
+| Trusted Origins веб-виджета | `https://reppyapp.ru` |
+| Redirect URI веба | `https://reppyapp.ru/` |
 | Redirect URI iPhone | `reppy://auth/telegram` |
 
 Пользователь подтвердил добавление iPhone callback 29 октября 2026. В Trusted Origins схема `reppy://` не нужна: это не origin страницы с виджетом. URLSession нативного клиента не требует изменения веб-CORS.

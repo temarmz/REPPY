@@ -4,15 +4,14 @@ import { deliver, handle } from '../functions/link-email/handler.ts';
 import { telegramSession } from '../functions/telegram-auth/session.ts';
 import { telegramCorsHeaders } from '../functions/_shared/telegram-web.ts';
 
-test('email link CORS allows the deployed site and excludes local origins', () => {
-  const site = 'https://temarmz-reppy-fd37.twc1.net';
+test('email link CORS only allows the production web origin', () => {
   const allowed = origin => telegramCorsHeaders(new Request('https://test', {
     method: 'OPTIONS', headers: { origin },
   })).get('Access-Control-Allow-Origin');
   assert.equal(allowed('http://127.0.0.1:5187'), null);
   assert.equal(allowed('http://localhost:5187'), null);
-  assert.equal(allowed(site + '.example.test'), null);
-  assert.equal(allowed(site), site);
+  assert.equal(allowed('https://temarmz-reppy-fd37.twc1.net'), null);
+  assert.equal(allowed('https://temarmz.github.io'), null);
   assert.equal(allowed('https://reppyapp.ru'), 'https://reppyapp.ru');
   assert.equal(allowed('https://www.reppyapp.ru'), null);
   assert.equal(allowed('https://reppyapp.ru.example.test'), null);

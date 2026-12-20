@@ -618,7 +618,7 @@ final class ScreenAuditTests: XCTestCase {
         open.tap()
         let input = app.textFields["Приглашение"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
-        input.tap(); input.typeText(String(repeating: "a", count: 64))
+        input.tap(); input.typeText("https://reppyapp.ru/#/invite/" + String(repeating: "a", count: 64))
         app.navigationBars.buttons["Готово"].tap()
         capture(app, "invitation-error-network")
         let retry = app.buttons["Проверить ещё раз"]

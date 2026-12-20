@@ -1,6 +1,5 @@
-const reppyWebUrl = 'https://temarmz-reppy-fd37.twc1.net/'
-export const webRedirectUris = ['https://reppyapp.ru/', reppyWebUrl, 'https://temarmz.github.io/REPPY/'] as const
-const webOrigins = new Set(webRedirectUris.map((uri) => new URL(uri).origin))
+export const reppyWebUrl = 'https://reppyapp.ru/'
+const webOrigin = new URL(reppyWebUrl).origin
 
 export function telegramCorsHeaders(request: Request): Headers {
   const headers = new Headers({
@@ -8,8 +7,7 @@ export function telegramCorsHeaders(request: Request): Headers {
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     Vary: 'Origin',
   })
-  const origin = request.headers.get('Origin')
-  if (origin && webOrigins.has(origin)) headers.set('Access-Control-Allow-Origin', origin)
+  if (request.headers.get('Origin') === webOrigin) headers.set('Access-Control-Allow-Origin', webOrigin)
   return headers
 }
 

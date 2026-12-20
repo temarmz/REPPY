@@ -2,10 +2,12 @@ import { createHash } from 'node:crypto';
 import { devices, expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { build } from 'vite';
 
-const app = 'https://temarmz-reppy-fd37.twc1.net/';
+const app = 'http://localhost:5173/';
 const domain = 'https://reppyapp.ru/';
+const legacy = 'https://temarmz-reppy-fd37.twc1.net/';
 const oauth = 'https://oauth.telegram.org/auth';
 const invitation = 'i'.repeat(48);
+const expiresAt = new Date(Date.now() + 48 * 60 * 60_000).toISOString();
 const names = { trainer: 'Анна Волкова', student: 'Мария Иванова' };
 const files = new Map<string, string | Buffer>();
 
@@ -22,11 +24,11 @@ test.beforeAll(async () => {
   }
 });
 
-test.beforeEach(async ({ context }) => {
-  // Keep the real callback origin, but never contact the site, Telegram or Supabase.
+async function serveApp(context: BrowserContext) {
+  // Use the real domains without contacting the site, Telegram or Supabase.
   await context.routeWebSocket('**/*', () => {});
   await context.route('**/*', route => route.abort());
-  await context.route(url => url.href.startsWith(app) || url.href.startsWith(domain), route => {
+  await context.route(url => [app, domain, legacy].includes(url.origin + '/'), route => {
     const { pathname } = new URL(route.request().url());
     const path = pathname === '/' ? '/index.html' : pathname;
     const body = files.get(path);
@@ -34,7 +36,9 @@ test.beforeEach(async ({ context }) => {
     return route.fulfill({ path: 'public' + path });
   });
   await context.route(oauth + '?*', route => route.fulfill({ contentType: 'text/html', body: 'Telegram' }));
-});
+}
+
+test.beforeEach(async ({ context }) => serveApp(context));
 
 async function mockAccount(context: BrowserContext, role: keyof typeof names) {
   const calls: Record<string, string>[] = [];
@@ -54,8 +58,9 @@ async function mockAccount(context: BrowserContext, role: keyof typeof names) {
     }
     if (pathname.endsWith('/get_student_invitation_preview')) {
       expect(body.p_token).toBe(invitation);
-      return route.fulfill({ json: { studentName: names.student, trainerName: names.trainer, expiresAt: new Date(Date.now() + 86400000).toISOString() } });
+      return route.fulfill({ json: { studentName: names.student, trainerName: names.trainer, expiresAt } });
     }
+    if (pathname.endsWith('/accept_student_invitation')) expect(body.p_token).toBe(invitation);
     if (pathname.startsWith('/auth/') || pathname.includes('/rpc/register_') || pathname.endsWith('/accept_student_invitation')) calls.push({ action: pathname });
     if (pathname.endsWith('/get_telegram_connection')) return route.fulfill({ json: [{ connected: true, username: 'qa_' + role }] });
     if (pathname.endsWith('/profiles')) return route.fulfill({ json: [{ id: user.id, role, display_name: names[role] }] });
@@ -73,7 +78,7 @@ async function start(page: Page, invite = false) {
   await expect(page).toHaveURL(url => url.origin + url.pathname === oauth);
   const params = new URL(page.url()).searchParams;
   expect(params.get('response_type')).toBe('code');
-  expect(params.get('redirect_uri')).toBe(app);
+  expect(params.get('redirect_uri')).toBe(domain);
   expect(params.get('code_challenge_method')).toBe('S256');
   expect(params.get('nonce')).toMatch(/^[a-f0-9]{64}$/);
   expect(params.get('state')).toMatch(/^[\w-]{40,}$/);
@@ -104,6 +109,7 @@ async function signIn(page: Page, role: keyof typeof names, standalone = false) 
   const target = standalone ? await context.newPage() : page;
   if (standalone) await page.close();
   if (invite) await target.setViewportSize({ width: 360, height: 800 });
+  // Replay the callback in the local test tab where this attempt was stored.
   await target.goto(app + '?code=single-use&state=' + params.get('state'));
   await checkProfile(target, role);
   expect(await target.evaluate(() => [localStorage, sessionStorage].map(storage => storage.getItem('reppy-telegram-oidc')))).toEqual([null, null]);
@@ -111,7 +117,7 @@ async function signIn(page: Page, role: keyof typeof names, standalone = false) 
   const nonce = params.get('nonce');
   expect(calls).toMatchObject([
     { action: 'config' },
-    { action: 'exchange-code', code: 'single-use', nonce, redirectUri: app, verifier: expect.stringMatching(/^[\w-]{43,128}$/) },
+    { action: 'exchange-code', code: 'single-use', nonce, redirectUri: domain, verifier: expect.stringMatching(/^[\w-]{43,128}$/) },
     { action: invite ? 'accept-student-invitation' : 'login', ...(invite && { invitationToken: invitation }), idToken: 'telegram-id', nonce },
     { action: 'verify', type: 'magiclink', token_hash: 'qa-hash' },
   ]);
@@ -211,8 +217,8 @@ async function botCode(page: Page, standalone = false, site = app) {
 test('Telegram bot code, cancellation, renewal and login', async ({ page }) => botCode(page));
 test('reppyapp.ru restores an existing trainer through Telegram bot code', async ({ page }) => botCode(page, false, domain));
 
-test('reppyapp.ru connects Telegram from an email profile without OAuth', async ({ page, context }) => {
-  const calls = await mockAccount(context, 'trainer');
+async function signedInTrainer(page: Page) {
+  const calls = await mockAccount(page.context(), 'trainer');
   await page.addInitScript(session => {
     if (location.origin === 'https://reppyapp.ru') localStorage.setItem('sb-qa-auth-token', JSON.stringify(session));
   }, {
@@ -220,6 +226,11 @@ test('reppyapp.ru connects Telegram from an email profile without OAuth', async 
     expires_at: Math.floor(Date.now() / 1000) + 3600, token_type: 'bearer',
     user: { id: 'trainer-account', email: 'trainer@example.com', email_confirmed_at: '2026-12-01T10:00:00Z' },
   });
+  return calls;
+}
+
+test('reppyapp.ru connects Telegram from an email profile without OAuth', async ({ page }) => {
+  const calls = await signedInTrainer(page);
   await page.route('**/rpc/get_telegram_connection', route => route.fulfill({ json: [{ connected: false }] }));
   await page.route('**/rpc/create_telegram_link_code', route => route.fulfill({ json: [{ code: 'qa-link' }] }));
   await page.route('https://t.me/**', route => route.fulfill({ contentType: 'text/html', body: 'Telegram' }));
@@ -229,13 +240,52 @@ test('reppyapp.ru connects Telegram from an email profile without OAuth', async 
   expect(calls).toEqual([]);
 });
 
-test('reppyapp.ru preserves the invitation through Telegram code and waits for explicit acceptance', async ({ page, context }) => {
+test('an old invitation goes straight to reppyapp.ru with its query and token intact', async ({ page, context }) => {
+  await mockAccount(context, 'student');
+  const previewOrigins: string[] = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/get_student_invitation_preview')) previewOrigins.push(request.headers().origin);
+  });
+  const suffix = '?from=telegram&next=https%3A%2F%2Fexample.org%2F#/invite/' + invitation;
+  await page.goto(legacy + suffix, { waitUntil: 'commit' });
+  await expect(page).toHaveURL(domain + suffix);
+  await expect(page.getByRole('heading', { name: names.trainer })).toBeVisible();
+  expect(previewOrigins).toEqual([new URL(domain).origin]);
+});
+
+test('trainer shares a canonical invitation, student signs in by Telegram code and accepts it', async ({ browser, page, context }) => {
+  // A separate browser context keeps the student's credentials independent of the trainer.
+  const trainer = await browser.newContext({ serviceWorkers: 'block' });
+  let inviteUrl: string;
+  try {
+    await serveApp(trainer);
+    const coach = await trainer.newPage();
+    await signedInTrainer(coach);
+    await coach.route('**/rpc/create_student_with_invitation', route => {
+      expect(route.request().postDataJSON().p_name).toBe(names.student);
+      return route.fulfill({ json: { token: invitation, studentId: 'invited', relationshipId: 'new-relation', expiresAt } });
+    });
+    await coach.goto(domain + '#/trainer/clients/invite');
+    await coach.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (url: string) => sessionStorage.setItem('test-copy', url) } });
+      Object.defineProperty(navigator, 'share', { value: async ({ url }: ShareData) => sessionStorage.setItem('test-share', url ?? '') });
+    });
+    await coach.getByLabel('Имя ученика').fill(names.student);
+    await coach.getByRole('button', { name: 'Создать ссылку' }).click();
+    await expect(coach.locator('output')).toHaveText(domain + '#/invite/' + invitation);
+    await coach.screenshot({ path: test.info().outputPath('share.png'), scale: 'css' });
+    await coach.getByRole('button', { name: 'Скопировать ссылку' }).click();
+    await coach.getByRole('button', { name: 'Поделиться' }).click();
+    inviteUrl = await coach.evaluate(() => sessionStorage.getItem('test-share') ?? '');
+    expect(inviteUrl).toBe(domain + '#/invite/' + invitation);
+    expect(await coach.evaluate(() => sessionStorage.getItem('test-copy'))).toBe(inviteUrl);
+  } finally { await trainer.close(); }
+
   const calls = await mockAccount(context, 'student');
   await page.route('https://qa.invalid/functions/v1/telegram-login-code', route => {
     expect(route.request().postDataJSON()).toMatchObject({ verifier: expect.stringMatching(/^[\w-]{43}$/), code: '01234567' });
     return route.fulfill({ json: { tokenHash: 'qa-hash' } });
   });
-  const inviteUrl = domain + '#/invite/' + invitation;
   const begin = page.getByRole('button', { name: 'Войти по коду из Telegram' });
   await page.goto(inviteUrl);
   await expect(page.getByRole('heading', { name: names.trainer })).toBeVisible();
@@ -255,7 +305,7 @@ test('reppyapp.ru preserves the invitation through Telegram code and waits for e
   expect(calls.map(call => call.action)).toEqual(['verify']);
   await page.screenshot({ path: test.info().outputPath('accept.png') });
   await accept.click();
-  await expect(page).toHaveURL(domain + '#/student');
+  await checkProfile(page, 'student', domain);
   expect(calls.map(call => call.action)).toEqual(['verify', '/rest/v1/rpc/accept_student_invitation']);
 });
 

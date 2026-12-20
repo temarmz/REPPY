@@ -1,7 +1,7 @@
 import Foundation
 
 public enum InvitationToken {
-    private static let webHost = "temarmz-reppy-fd37.twc1.net"
+    private static let webHost = "reppyapp.ru"
     private static let webPath = "/"
 
     static func webLink(for token: String) -> String {
@@ -14,7 +14,7 @@ public enum InvitationToken {
         if let parts = URLComponents(string: text), parts.scheme != nil {
             if parts.scheme == "reppy", parts.host == "invite", parts.path.isEmpty, parts.user == nil,
                parts.password == nil, parts.port == nil { token = parts.queryItems?.first { $0.name == "token" }?.value ?? "" }
-            else if parts.scheme == "https", isWebInvitationPath(parts), let fragment = parts.fragment, fragment.hasPrefix("/invite/") {
+            else if parts.scheme?.lowercased() == "https", isWebInvitationPath(parts), let fragment = parts.percentEncodedFragment, fragment.hasPrefix("/invite/") {
                 token = String(fragment.dropFirst("/invite/".count))
             } else { return nil }
         }
@@ -24,7 +24,11 @@ public enum InvitationToken {
 
     private static func isWebInvitationPath(_ parts: URLComponents) -> Bool {
         guard parts.user == nil, parts.password == nil, parts.port == nil || parts.port == 443 else { return false }
-        return (parts.host == "temarmz.github.io" && parts.path == "/REPPY/") ||
-            (parts.host == webHost && parts.path == webPath)
+        // Keep previously issued invitations usable when pasted into the app.
+        switch parts.host?.lowercased() {
+        case webHost, "temarmz-reppy-fd37.twc1.net": return parts.path == webPath
+        case "temarmz.github.io": return parts.path == "/REPPY/"
+        default: return false
+        }
     }
 }

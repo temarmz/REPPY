@@ -17,7 +17,7 @@ import { go, RELEASE_ROUTE_STATE_EVENT, useRoutePath } from './navigation';
 import PageHeader from './route-page-header';
 import { assignmentScheduleLabel, assignmentSortValue, formatScheduleDay } from './schedule-display';
 import { clearUiDraft, loadUiDraft, saveUiDraft } from './ui-persistence';
-import { invitationUrl } from './telegram-login';
+import { invitationBaseUrl, invitationUrl } from './invitation-link';
 
 const COPY = { createWorkout: 'Создать тренировку' };
 
@@ -51,7 +51,7 @@ export function InviteStudent({
   const inviteUrl = created && typeof window !== 'undefined'
     ? created.token
       ? invitationUrl(created.token)
-      : `${window.location.origin}${window.location.pathname}#/invite/${created.student.id}/${encodeURIComponent(created.student.name)}`
+      : `${invitationBaseUrl()}#/invite/${created.student.id}/${encodeURIComponent(created.student.name)}`
     : '';
 
   useEffect(() => {

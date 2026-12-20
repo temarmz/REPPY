@@ -1,5 +1,6 @@
 import { observeHandler } from '../_shared/observability.ts'
 import { loginChallenge, loginCodeHash, randomLoginCode } from '../_shared/telegram-login-code.ts'
+import { reppyWebUrl } from '../_shared/telegram-web.ts'
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
 type TelegramMessage = {
@@ -11,7 +12,6 @@ type TelegramMessage = {
 type TelegramUpdate = { message?: TelegramMessage }
 
 const telegramApi = (token: string, method: string) => `https://api.telegram.org/bot${token}/${method}`
-const reppyWebUrl = 'https://temarmz-reppy-fd37.twc1.net/'
 const iphoneInstructions = 'На iPhone открой REPPY в Safari. Если ссылка открылась в Telegram, скопируй её и вставь в Safari. Нажми «Поделиться» → «На экран „Домой“» → «Добавить». Если есть пункт «Открыть как веб-приложение», включи его перед добавлением.'
 
 function hasExpectedSecret(request: Request, expectedSecret: string): boolean {
