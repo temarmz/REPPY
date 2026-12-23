@@ -9,6 +9,7 @@ const mobile = {
 };
 
 const qualityGate = '**/quality-gate.spec.ts';
+const invitationRecovery = '**/invitation-recovery.spec.ts';
 const telegramMobile = '**/telegram-mobile.spec.ts';
 
 export default defineConfig({
@@ -37,7 +38,7 @@ export default defineConfig({
     },
     {
       name: 'iphone-webkit',
-      testMatch: [qualityGate, telegramMobile, '**/email-auth.spec.ts', '**/exercise-picker-viewport.spec.ts'],
+      testMatch: [qualityGate, invitationRecovery, telegramMobile, '**/email-auth.spec.ts', '**/exercise-picker-viewport.spec.ts'],
       use: {
         ...devices['iPhone 13'],
         ...mobile,
@@ -66,7 +67,7 @@ export default defineConfig({
     },
     {
       name: 'desktop-chromium',
-      testMatch: [qualityGate, telegramMobile],
+      testMatch: [qualityGate, invitationRecovery, telegramMobile],
       use: {
         ...devices['Desktop Chrome'],
         colorScheme: 'dark',

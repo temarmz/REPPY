@@ -225,8 +225,15 @@ final class EmailAudit: SessionVault {
             session = AuthSession(access_token: "audit", refresh_token: "audit",
                                   user: .init(id: id, email: originalUser["email"], email_confirmed_at: originalUser["email_confirmed_at"]))
         } else { linked = true }
+        if args.contains("--audit-resume-invitation") {
+            invitationDraft = InvitationDraft(backend: Self.configuration.url, email: "test@example.com",
+                token: String(repeating: "a", count: 64), name: "Анна Петрова Иванова", expiresAt: .now.addingTimeInterval(3600))
+        }
     }
 
+    var invitationDraft: InvitationDraft?
+    func readInvitation() throws -> InvitationDraft? { invitationDraft }
+    func saveInvitation(_ draft: InvitationDraft?) throws { invitationDraft = draft }
     func read() throws -> AuthSession? { session }
     func save(_ value: AuthSession?) throws { session = value }
 
@@ -237,7 +244,7 @@ final class EmailAudit: SessionVault {
         switch path {
         case "auth/v1/otp":
             if interruptEmail { interruptEmail = false; throw URLError(.cannotFindHost) }
-            if body?["create_user"] as? Bool == false { role = "trainer" }
+            if body?["create_user"] as? Bool == false && invitationDraft == nil { role = "trainer" }
             result = [:] as [String: String]
         case "auth/v1/verify", "auth/v1/token":
             if limitVerification { limitVerification = false; throw EmailAuthError.rateLimited(seconds: 5) }

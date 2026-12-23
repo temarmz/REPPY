@@ -120,13 +120,13 @@ export function InviteStudent({
 
   return (
     <Page className="content-page narrow-page">
-      <PageHeader back="/trainer/clients" eyebrow={created ? undefined : 'Новый участник команды'} title={created ? 'ССЫЛКА ГОТОВА' : 'ПРИГЛАСИТЬ УЧЕНИКА'} />
+      <PageHeader back="/trainer/clients" eyebrow={created || existing ? undefined : 'Новый участник команды'} title={created ? 'ССЫЛКА ГОТОВА' : existing ? 'ССЫЛКА ПРИГЛАШЕНИЯ' : 'ПРИГЛАСИТЬ УЧЕНИКА'} />
       {!created ? (
         <Form className="form-card" onSubmit={event => { event.preventDefault(); void create(); }}>
-          <TextField id="student-name" label="Имя ученика" readOnly={Boolean(existing)} disabled={busy} maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="Например, Сергей" autoFocus />
-          <Paragraph className="field-hint">{existing ? 'Новая ссылка заменит предыдущую. Отправь её ученику — она подойдёт и для существующего аккаунта REPPY.' : 'Добавим ученика в список со статусом «Ожидает подключения».'}</Paragraph>
+          <TextField id="student-name" label="Имя ученика" readOnly={Boolean(existing)} disabled={busy} maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="Например, Сергей" autoFocus={!existing} />
+          <Paragraph className="field-hint">{existing ? 'Действующую ссылку можно отправить ещё раз. Если срок истёк, появится новая ссылка на 48 часов.' : 'Ссылка действует 48 часов. До принятия приглашения ученик будет в списке со статусом «Ожидает подключения».'}</Paragraph>
           {error && <FormError>{error}</FormError>}
-          <ActionButton icon="arrow-right" disabled={busy || !name.trim()} type="submit">{busy ? 'Создаём…' : 'Создать ссылку'}</ActionButton>
+          <ActionButton icon="arrow-right" disabled={busy || !name.trim()} type="submit">{busy ? 'Готовим…' : existing ? 'Получить ссылку' : 'Создать ссылку'}</ActionButton>
         </Form>
       ) : (
         <Section className="invite-ready">

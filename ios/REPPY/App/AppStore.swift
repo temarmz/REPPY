@@ -214,7 +214,7 @@ struct FailedDraft {
     func closeInvitation() {
         guard !busy else { return }
         do {
-            if !isDemo { try api?.rememberInvitation(nil) }
+            if !isDemo, let invitationToken { try api?.forgetInvitation(invitationToken) }
             invitation = ""
             error = nil
         } catch { present(error) }
@@ -239,7 +239,14 @@ struct FailedDraft {
             try await api.call("register_email_trainer", ["p_display_name": name])
             account = try await loader.profile()
         }
-        guard let account else { needsProfile = true; return }
+        guard let account else {
+            if invitation.isEmpty || invitationToken == api.session?.pendingInvitation {
+                if let token = try api.resumeInvitation() { invitation = token }
+                else if api.session?.pendingInvitation == nil { invitation = "" }
+            }
+            needsProfile = true
+            return
+        }
         guard account.id == user.id else { throw APIError.invalidResponse }
         if var session = api.session, session.pendingTrainerName != nil {
             session.pendingTrainerName = nil
@@ -275,10 +282,15 @@ struct FailedDraft {
             do { try await api.call("accept_student_invitation", body) }
             catch let failure as APIError {
                 guard case .message = failure else { throw failure }
-                throw APIError.message(InvitationFailure.classify(failure, accepting: true).message)
+                let reason = InvitationFailure.classify(failure, accepting: true)
+                if !reason.canRetry && self.invitationToken == token {
+                    try api.forgetInvitation(token)
+                    self.invitation = ""
+                }
+                throw APIError.message(reason.message)
             }
             if self.invitationToken == token {
-                try api.rememberInvitation(nil)
+                try api.forgetInvitation(token)
                 self.invitation = ""
             }
             if self.profile == nil { try await self.resumeVerifiedSession() }

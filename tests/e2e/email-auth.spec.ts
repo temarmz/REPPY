@@ -613,3 +613,41 @@ test('respect server retry delay and verify the same link code without another e
   await expect(page.getByLabel('Данные аккаунта')).toContainText(email);
   expect(calls.filter(action => action === 'link-email')).toHaveLength(2);
 });
+
+for (const state of ['matching', 'different', 'unconfirmed', 'changed-id'] as const) {
+  test('lost OTP response checks saved session once: ' + state, async ({ page }) => {
+    const calls = await setup(page, 'invite');
+    let attempts = 0;
+    let refreshes = 0;
+    await page.route('**/auth/v1/verify', async route => {
+      attempts++;
+      // Simulate another tab committing a session while this response is lost.
+      const user = state === 'different' ? { ...confirmed, email: 'another@example.com' }
+        : state === 'unconfirmed' ? { ...confirmed, email_confirmed_at: null } : confirmed;
+      await page.evaluate(saved => localStorage.setItem('sb-qa-auth-token', JSON.stringify(saved)), { ...session, user });
+      return route.abort('connectionfailed');
+    });
+    await page.route('**/auth/v1/token?*', route => {
+      refreshes++;
+      return route.fulfill({ json: state === 'changed-id' ? { ...session, user: { ...confirmed, id: 'another' } } : session });
+    });
+    await page.getByLabel('Имя и фамилия').fill('Александр Иванов');
+    await page.getByLabel('Электронная почта').fill(email);
+    await page.getByRole('button', { name: 'Получить код' }).click();
+    const code = page.getByLabel('Введи 6 цифр');
+    await code.fill('012345');
+    const accept = page.getByRole('button', { name: 'Принять приглашение', exact: true });
+    if (state === 'matching') {
+      await expect(accept).toBeVisible();
+      await expect(page.getByLabel('Имя и фамилия')).toHaveValue('Александр Иванов');
+    } else {
+      await expect(page.getByRole('alert')).toContainText('Связь прервалась');
+      await expect(code).toHaveValue('012345');
+      await expect(accept).toHaveCount(0);
+    }
+    expect(attempts).toBe(1);
+    expect(refreshes).toBe(state === 'matching' || state === 'changed-id' ? 1 : 0);
+    expect(calls.filter(action => action === 'otp')).toHaveLength(1);
+    expect(calls).not.toContain('accept_student_invitation');
+  });
+}

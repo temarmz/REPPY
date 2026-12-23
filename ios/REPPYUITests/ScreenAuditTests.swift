@@ -840,6 +840,43 @@ final class ScreenAuditTests: XCTestCase {
         app.terminate()
     }
 
+    @MainActor func testResumeInvitationFromEmailLogin() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--audit-email-auth", "--audit-resume-invitation", "-appearance", "light"]
+        app.launch()
+        XCTAssertTrue(app.textFields["Электронная почта"].waitForExistence(timeout: 10))
+        requestEmailCode(app)
+        let code = app.textFields["Введи 6 цифр"]
+        code.tap(); code.typeText("123456")
+        let accept = app.buttons["Принять приглашение"]
+        XCTAssertTrue(accept.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["Имя и фамилия"].value as? String, "Анна Петрова Иванова")
+        XCTAssertFalse(app.buttons["Создать кабинет"].exists)
+        capture(app, "email-resume")
+        accept.tap()
+        XCTAssertTrue(app.buttons["Календарь"].waitForExistence(timeout: 8))
+        app.terminate()
+    }
+
+    @MainActor func testTrainerCanRetrieveActiveInvitation() {
+        for theme in ["light", "dark"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--demo-trainer", "-appearance", theme, "--audit-screen", "invited",
+                                   "--audit-namespace", UUID().uuidString]
+            app.launch()
+            let link = app.buttons["Ссылка приглашения"]
+            XCTAssertTrue(link.waitForExistence(timeout: 10))
+            if !link.isHittable { app.swipeUp() }
+            link.tap()
+            let retrieve = app.buttons["Получить ссылку"]
+            XCTAssertTrue(retrieve.waitForExistence(timeout: 5))
+            capture(app, "invitation-reuse-" + theme)
+            retrieve.tap()
+            XCTAssertTrue(app.buttons["Скопировать ссылку"].waitForExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+
     @MainActor func testEmailTrainerAndInvitation() {
         let app = XCUIApplication()
         app.launchArguments = ["--audit-email-auth", "-appearance", "light"]
@@ -876,6 +913,10 @@ final class ScreenAuditTests: XCTestCase {
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         XCTAssertEqual(name.value as? String, "Анна Петрова")
         capture(app, "email-invitation")
+        app.swipeUp()
+        XCTAssertTrue(app.buttons["Закрыть приглашение"].isHittable)
+        capture(app, "email-invitation-scrolled")
+        app.swipeDown()
         name.tap(); name.typeText(" Иванова")
         requestEmailCode(app)
         capture(app, "email-invitation-code")

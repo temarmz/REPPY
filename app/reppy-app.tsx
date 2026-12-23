@@ -41,6 +41,7 @@ import {
 import { useReppyAuth, type TelegramConnection } from './reppy-auth';
 import { ProfileEmail } from './email-access';
 import { confirmedEmail } from './email-session';
+import { forgetInvitation } from './pending-invitation';
 import { PhoneAccess, AccountScreen, MissingProfileScreen, SupabaseInvitationScreen } from './auth-screens';
 import { phoneAuthEnabled, getSupabaseClient } from './supabase-client';
 import { createSupabaseRepository } from './supabase-repository';
@@ -326,17 +327,20 @@ export default function ReppyApp() {
           onTelegramAccept={async (token) => {
             const completed = await auth.acceptStudentInvitationWithTelegram(token);
             if (!completed) return;
+            forgetInvitation(token);
             reloadCurrentData();
             go('/student', true);
           }}
           onResumeTelegram={async () => {
             const result = await auth.resumeTelegramRedirect();
+            forgetInvitation(inviteMatch[1]);
             reloadCurrentData();
             go('/student', true);
             return result;
           }}
           onAccept={async (token, name) => {
             await auth.acceptInvitation(token, name);
+            forgetInvitation(token);
             reloadCurrentData();
             go('/student', true);
           }}
@@ -369,7 +373,7 @@ export default function ReppyApp() {
   }
 
   if (auth.enabled && auth.status === 'profile-missing') {
-    return <MissingProfileScreen key={auth.session?.user.id} email={email} trainerName={path === '/auth/register-trainer' && !completion?.invitation ? completion?.name : undefined}
+    return <MissingProfileScreen key={auth.session?.user.id} userId={auth.session?.user.id} email={email} trainerName={path === '/auth/register-trainer' && !completion?.invitation ? completion?.name : undefined}
       onSignOut={async () => { await auth.signOut(); setVerified(undefined); }}
       onRegister={email ? auth.registerEmailTrainer : phoneAuthEnabled && auth.session?.user.phone_confirmed_at ? auth.registerPhoneTrainer : undefined} />;
   }
@@ -556,7 +560,7 @@ function StudentProfile({ data, studentId, onUpdate, onDeleteInvitation, showPro
 
       {!trainerView && !settings && <AthleteDetails student={student} onSave={onUpdate} alwaysExpanded />}
       {settings}
-      {trainerView && student.status === 'invited' && <Section className="profile-data-stack"><EmptyState icon="users" title="Ожидает подключения" text="Ученик ещё не принял приглашение." action="Создать новую ссылку приглашения" onAction={() => go(`/trainer/clients/${student.id}/invite`)} /><ActionButton variant="danger" icon="trash" onClick={() => setDeleteInvitation(true)}>Удалить ученика</ActionButton></Section>}
+      {trainerView && student.status === 'invited' && <Section className="profile-data-stack"><EmptyState icon="users" title="Ожидает подключения" text="Ученик ещё не принял приглашение." action="Ссылка приглашения" onAction={() => go(`/trainer/clients/${student.id}/invite`)} /><ActionButton variant="danger" icon="trash" onClick={() => setDeleteInvitation(true)}>Удалить ученика</ActionButton></Section>}
       </Box>
       {deleteInvitation && <ConfirmationModal title="Удалить ученика?" text={`Приглашение для ${student.name} перестанет действовать. Ученик будет удалён из списка.`} confirmLabel="Удалить ученика" danger onClose={() => setDeleteInvitation(false)} onConfirm={() => { setDeleteInvitation(false); onDeleteInvitation?.(); }} />}
       {trainerView && student.status === 'active' && profileTab === 'progress' && <StudentExerciseProgress data={data} studentId={studentId} go={go} area={trainerView ? 'trainer' : 'student'} />}

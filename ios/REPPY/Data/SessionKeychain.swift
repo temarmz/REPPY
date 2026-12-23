@@ -1,7 +1,19 @@
 import Foundation
 import Security
 
+// Separate from the session: a lost OTP response may leave no session at all.
+struct InvitationDraft: Codable {
+    let backend: URL
+    let email: String
+    let token: String
+    let name: String?
+    let expiresAt: Date
+    var userID: String?
+}
+
 protocol SessionVault {
+    func readInvitation() throws -> InvitationDraft?
+    func saveInvitation(_ draft: InvitationDraft?) throws
     func read() throws -> AuthSession?
     func save(_ session: AuthSession?) throws
 }
@@ -9,16 +21,21 @@ protocol SessionVault {
 struct SessionKeychain: SessionVault {
     private let service: String
     init(service: String = (Bundle.main.bundleIdentifier ?? "app.reppy.ios") + ".auth") { self.service = service }
-    func read() throws -> AuthSession? {
+    func read() throws -> AuthSession? { try read(account: "supabase") }
+    func save(_ session: AuthSession?) throws { try save(session, account: "supabase") }
+    func readInvitation() throws -> InvitationDraft? { try read(account: "invitation") }
+    func saveInvitation(_ draft: InvitationDraft?) throws { try save(draft, account: "invitation") }
+
+    private func read<Value: Decodable>(account: String) throws -> Value? {
         var result: CFTypeRef?
         let status = SecItemCopyMatching([kSecClass: kSecClassGenericPassword, kSecAttrService: service,
-            kSecAttrAccount: "supabase", kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne] as CFDictionary, &result)
+            kSecAttrAccount: account, kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne] as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data else { throw APIError.message("Не удалось открыть защищённое хранилище входа.") }
-        return try JSONDecoder().decode(AuthSession.self, from: data)
+        return try JSONDecoder().decode(Value.self, from: data)
     }
-    func save(_ session: AuthSession?) throws {
-        let query = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: "supabase"] as [CFString: Any]
+    private func save<Value: Encodable>(_ session: Value?, account: String) throws {
+        let query = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account] as [CFString: Any]
         guard let session else {
             let status = SecItemDelete(query as CFDictionary)
             guard status == errSecSuccess || status == errSecItemNotFound else { throw APIError.message("Не удалось удалить сохранённый вход.") }; return

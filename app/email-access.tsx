@@ -14,7 +14,7 @@ type EmailAccessProps = {
   header?: ReactNode;
   initialName?: string;
   onVerified?: EmailCompletion;
-  beforeSend?: () => Promise<unknown>;
+  beforeSend?: (email: string) => Promise<unknown>;
   children?: ReactNode;
 };
 
@@ -32,7 +32,7 @@ export function EmailAccess({ accountId, header, initialName, onVerified, before
   const [verify, setVerify] = useState(false);
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | Error>('');
-  const [busy, setBusy] = useState<'send' | 'verify'>();
+  const [busy, setBusy] = useState<'send' | 'verify' | 'recover'>();
   const [sent, setSent] = useState<{ email: string; at: number }>();
   const [limit, setLimit] = useState<{ email: string; until: number; verifying: boolean }>();
   const [now, setNow] = useState(Date.now);
@@ -79,13 +79,13 @@ export function EmailAccess({ accountId, header, initialName, onVerified, before
     if (!token && remaining) return;
     setBusy(token ? 'verify' : 'send');
     try {
-      if (!token) await beforeSend?.();
+      if (!token) await beforeSend?.(email);
       if (accountId) {
         if (await linkEmail(accountId, email, token)) return;
       } else {
         resetTelegramCode();
         resetTelegramRedirect();
-        const userId = await emailOtp(email, create, token);
+        const userId = await emailOtp(email, create, token, () => setBusy('recover'));
         if (token && userId) onVerified?.(userId, name.trim());
       }
       if (!token) {
@@ -143,7 +143,7 @@ export function EmailAccess({ accountId, header, initialName, onVerified, before
       </>}
       {error && <FormError><Inline id={errorId}>{error instanceof Error ? error.message : error}</Inline></FormError>}
       {verify ? <>
-        {busy && <Paragraph role="status" className="auth-description">{busy === 'verify' ? 'Проверяем…' : 'Отправляем…'}</Paragraph>}
+        {busy && <Paragraph role="status" className="auth-description">{busy === 'recover' ? 'Проверяем вход…' : busy === 'verify' ? 'Проверяем…' : 'Отправляем…'}</Paragraph>}
         {pause ? <Paragraph className="form-error email-countdown" role="timer">Слишком много попыток. Проверить через {countdown(pause)}</Paragraph> : <>
           {!busy && code.length === 6 && <ActionButton type="submit">Проверить ещё раз</ActionButton>}
           {remaining ? <Paragraph className="auth-description email-countdown" role="timer">

@@ -18,6 +18,7 @@ struct EmailAuthForm: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     var intent: EmailIntent
+    var invitationExpiry: Date? = nil
     @Binding var enteringCode: Bool
     var onLinked: () -> Void = {}
     @State private var email = ""
@@ -145,7 +146,7 @@ struct EmailAuthForm: View {
                     } else if let otp {
                         try await api.verifyEmail(address, code: otp, intent: intent)
                     } else {
-                        try await api.sendEmail(address, intent: intent)
+                        try await api.sendEmail(address, intent: intent, invitationExpiry: invitationExpiry)
                     }
                 } catch {
                     if APIError.isCancellation(error) { return }

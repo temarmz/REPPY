@@ -9,6 +9,20 @@ export function confirmedEmail(user?: User) {
   return user?.email_confirmed_at && user.email && validEmail(user.email) ? user.email.toLowerCase() : '';
 }
 
+// A failed verify request may race a successful sign-in in another tab.
+// Only a server-confirmed refresh may restore a session from browser storage.
+export async function recoverEmailSignIn(client: SupabaseClient, email: string) {
+  try {
+    const { data: { session }, error } = await client.auth.getSession();
+    if (error || !session?.user?.id || confirmedEmail(session.user) !== email) return;
+    await refreshLinkedSession(client, session.user.id, email);
+    return session.user.id;
+  } catch {
+    // Keep the original verification error. Never replay a one-time code.
+    return;
+  }
+}
+
 type ExpectedLink = { accountId: string; email: string };
 let activeLink: ExpectedLink | undefined;
 
@@ -16,9 +30,9 @@ export async function refreshLinkedSession(client: SupabaseClient, accountId: st
   if (activeLink) throw new Error('Дождись завершения привязки.');
   activeLink = { accountId, email };
   try {
-    const { data } = await client.auth.refreshSession();
+    const { data, error } = await client.auth.refreshSession();
     const user = data.session?.user;
-    if (user?.id !== accountId || confirmedEmail(user) !== email) {
+    if (error || user?.id !== accountId || confirmedEmail(user) !== email) {
       throw new Error('Не удалось проверить привязку. Обнови профиль или повтори запрос с той же почтой.');
     }
   } finally {

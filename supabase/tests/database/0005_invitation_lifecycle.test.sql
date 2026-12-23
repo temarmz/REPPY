@@ -157,12 +157,12 @@ select lives_ok(
         '33000000-0000-4000-8000-000000000001'
       )
     )$$,
-  'trainer can reissue an invitation'
+  'trainer can copy an invitation again'
 );
 
 select ok(
   (
-    select invitation.revoked_at is not null
+    select invitation.revoked_at is null
     from public.student_invitations invitation
     where invitation.id = (
       select (payload ->> 'invitationId')::uuid
@@ -170,7 +170,7 @@ select ok(
       where label = 'first'
     )
   ),
-  'reissuing revokes the previous token'
+  'copying keeps the original invitation active'
 );
 
 select is(
@@ -185,10 +185,10 @@ select is(
   'only one invitation remains active for a relationship'
 );
 
-select isnt(
-  (select payload ->> 'token' from invitation_payloads where label = 'first'),
-  (select payload ->> 'token' from invitation_payloads where label = 'second'),
-  'reissuing generates a new token'
+select is(
+  (select payload from invitation_payloads where label = 'first'),
+  (select payload from invitation_payloads where label = 'second'),
+  'copying returns the same token, identifiers and original expiration time'
 );
 
 reset role;
@@ -247,13 +247,11 @@ select is(
   'a bearer can preview the trainer name'
 );
 
-select throws_ok(
+select lives_ok(
   $$select public.get_student_invitation_preview(
     (select payload ->> 'token' from invitation_payloads where label = 'first')
   )$$,
-  'P0002',
-  'Invitation is not available: revoked',
-  'a reissued token is no longer usable'
+  'the original link still opens after copying'
 );
 
 reset role;
@@ -367,7 +365,7 @@ select lives_ok(
         '33000000-0000-4000-8000-000000000002'
       )
     )$$,
-  'trainer can reissue the invitation for an unconfirmed account'
+  'trainer can copy the invitation for an unconfirmed account'
 );
 
 reset role;

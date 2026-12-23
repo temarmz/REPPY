@@ -21,7 +21,7 @@ struct AppConfiguration {
     private var refreshID: UUID?
     private var sessionGeneration = UUID()
     private let transport: URLSession
-    private let vault: any SessionVault
+    let vault: any SessionVault
     init(configuration: AppConfiguration, transport: URLSession = .shared, vault: any SessionVault = SessionKeychain()) {
         self.configuration = configuration; self.transport = transport; self.vault = vault
     }
@@ -77,8 +77,8 @@ struct AppConfiguration {
     }
     func request(_ path: String, method: String = "GET", query: [String: String] = [:], body: [String: Any]? = nil,
                  rawBody: Data? = nil, contentType: String = "application/json", authenticated: Bool = true,
-                 prefer: String? = nil) async throws -> Data {
-        let accessToken = authenticated ? try await token() : nil
+                 prefer: String? = nil, verificationBearer: String? = nil) async throws -> Data {
+        let accessToken = authenticated ? try await token() : verificationBearer
 #if DEBUG
         if let audit = vault as? EmailAudit { return try audit.reply(path, body: body) }
 #endif
@@ -108,6 +108,7 @@ struct AppConfiguration {
             if let status, status >= 400, body?["email"] != nil,
                ["auth/v1/otp", "auth/v1/verify", "functions/v1/link-email"].contains(path) {
                 switch status {
+                case 408: throw URLError(.timedOut)
                 case 429:
                     struct Limit: Decodable { let retryAfterSeconds: Int }
                     let seconds = (try? JSONDecoder().decode(Limit.self, from: data))?.retryAfterSeconds ?? 60

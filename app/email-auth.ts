@@ -1,5 +1,5 @@
 import { getSupabaseClient } from './supabase-client';
-import { confirmedEmail, refreshLinkedSession, validEmail } from './email-session';
+import { confirmedEmail, recoverEmailSignIn, refreshLinkedSession, validEmail } from './email-session';
 import { authServiceError } from './reppy-auth';
 
 const unavailable = 'Не удалось связаться с сервисом. Проверь соединение и попробуй ещё раз.';
@@ -24,7 +24,7 @@ function verificationError(code?: string) {
   return new CodeVerificationError(invalid ? invalidCode : verificationFailed, invalid);
 }
 
-export async function emailOtp(email: string, create: boolean, token?: string) {
+export async function emailOtp(email: string, create: boolean, token?: string, onRecover?: () => void) {
   const client = getSupabaseClient();
   if (!client) throw new Error(unavailable);
   if (!validEmail(email)) throw new Error(invalidEmail);
@@ -33,7 +33,14 @@ export async function emailOtp(email: string, create: boolean, token?: string) {
     : await client.auth.signInWithOtp({ email, options: { shouldCreateUser: create } });
   if (error) {
     const failure = authServiceError(error.status);
-    if (failure) throw token && error.status !== 429 ? new CodeVerificationError(failure) : new Error(failure);
+    if (token && failure && error.status !== 429) {
+      onRecover?.();
+      const userId = await recoverEmailSignIn(client, email);
+      if (userId) return userId;
+      const interrupted = error.status === 0 || error.status === 408;
+      throw new CodeVerificationError(interrupted ? failure + ' Если код уже использован, запроси новый.' : failure);
+    }
+    if (failure) throw new Error(failure);
     if (token) throw verificationError(error.code);
     if (!create && (error.code === 'otp_disabled' || error.code === 'signup_disabled' || error.status === 422)) {
       throw new Error('Проверь почту. Для первого входа зарегистрируйся как тренер или открой приглашение. Если уже есть аккаунт, войди прежним способом и привяжи почту в профиле.');

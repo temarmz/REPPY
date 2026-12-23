@@ -77,6 +77,15 @@ test('trainer invitation, student registration and workout lifecycle obey RLS', 
   }), 'create student invitation');
   assert.match(invitation.token, /^[A-Za-z0-9_-]{40,128}$/);
 
+  const copies = await Promise.all([trainer, await signIn(trainerEmail)].map((device) =>
+    device.rpc('create_student_invitation', { p_relationship_id: invitation.relationshipId })));
+  for (const result of copies) {
+    const copy = assertSuccess(result, 'copy invitation from another trainer session');
+    assert.equal(copy.invitationId, invitation.invitationId);
+    assert.equal(copy.expiresAt, invitation.expiresAt);
+    assert.ok(copy.token === invitation.token, 'both sessions recover the original link');
+  }
+
   const preview = assertSuccess(
     await client().rpc('get_student_invitation_preview', { p_token: invitation.token }),
     'load public invitation preview',

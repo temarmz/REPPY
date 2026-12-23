@@ -64,7 +64,7 @@ struct StudentScreen: View {
                 ReppyLink(title: "История тренировок", icon: "clock.arrow.circlepath") { HistoryScreen(relationshipID: relationship.id, back: true) }
                 } else {
                     ReppyEmpty(title: "Ожидает подключения", message: "Ученик ещё не принял приглашение.", icon: "person.2")
-                    ReppyLink(title: "Создать новую ссылку приглашения", icon: "person.badge.plus") { InviteStudentScreen(existing: relationship, initialName: student.name) }
+                    ReppyLink(title: "Ссылка приглашения", icon: "person.badge.plus") { InviteStudentScreen(existing: relationship, initialName: student.name) }
                     ReppyButton(title: "Удалить ученика", icon: "trash", kind: .danger, disabled: store.busy) { confirmDelete = true }
                 }
                 }
@@ -157,8 +157,8 @@ struct InviteStudentScreen: View {
                 else { ReppyStudentContext(name: initialName) }
                 ReppyCaption(text: existing == nil
                     ? "Ссылка действует 48 часов. До принятия приглашения ученик будет в списке со статусом «Ожидает подключения»."
-                    : "Новая ссылка действует 48 часов. Старая перестанет работать.")
-                    ReppyButton(title: store.busy ? "Создаём…" : "Создать ссылку", icon: "arrow.right", kind: .primary, disabled: store.busy || !(2...120).contains(name.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count)) {
+                    : "Действующую ссылку можно отправить ещё раз. Если срок истёк, появится новая ссылка на 48 часов.")
+                    ReppyButton(title: store.busy ? "Готовим…" : (existing == nil ? "Создать ссылку" : "Получить ссылку"), icon: "arrow.right", kind: .primary, disabled: store.busy || !(2...120).contains(name.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count)) {
                         Task { await store.run {
                             invitation = try await store.createInvitation(name: name, existing: existing)
                             try DraftStorage.remove(account: store.accountKey, key: draftKey)

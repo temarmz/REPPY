@@ -6,6 +6,9 @@ private func nativeSnapshotFixture() throws -> AppData { try TestFixtures.load()
 
 private final class MemorySessionVault: SessionVault {
     var session: AuthSession?
+    var invitationDraft: InvitationDraft?
+    func readInvitation() throws -> InvitationDraft? { invitationDraft }
+    func saveInvitation(_ draft: InvitationDraft?) throws { invitationDraft = draft }
     func read() throws -> AuthSession? { session }
     func save(_ value: AuthSession?) throws { session = value }
 }
@@ -300,6 +303,8 @@ private final class NotesTestServer {
         NativeHTTPStub.configure { $0.respond(["message": expired], status: 400) }
         await store.acceptPendingInvitation()
         XCTAssertTrue(store.error?.contains("новую ссылку") == true)
+        XCTAssertNil(store.invitationToken)
+        XCTAssertNil(vault.session?.pendingInvitation)
         for reason in ["used", "expired", "invalid", "revoked"] {
             XCTAssertFalse(InvitationFailure.classify(APIError.message("Invitation is not available: " + reason)).canRetry)
         }
@@ -381,6 +386,122 @@ private final class NotesTestServer {
         XCTAssertNil(vault.session?.pendingTrainerName)
     }
 
+    func testVerificationNetworkFailureChecksSavedSessionExactlyOnce() async throws {
+        let vault = MemorySessionVault()
+        let store = emailStore(vault: vault)
+        let api = try XCTUnwrap(store.api)
+        let email = "student@example.com"
+        var candidate = session("student")
+        candidate.user.email = email
+        candidate.user.email_confirmed_at = "today"
+        vault.session = candidate
+        let verify = expectation(description: "one OTP attempt")
+        let user = expectation(description: "one read-only check")
+        NativeHTTPStub.configure { stub in
+            switch stub.request.url?.path {
+            case "/auth/v1/verify":
+                verify.fulfill()
+                stub.respond([:], status: 408)
+            case "/auth/v1/user":
+                user.fulfill()
+                XCTAssertEqual(stub.request.value(forHTTPHeaderField: "Authorization"), "Bearer test-access-student")
+                stub.respond(["id": "student", "email": email, "email_confirmed_at": "today"])
+            default: XCTFail("Unexpected request"); stub.fail(URLError(.unsupportedURL))
+            }
+        }
+        try await api.verifyEmail(email, code: "123456", intent: .login)
+        await fulfillment(of: [verify, user], timeout: 2)
+        XCTAssertEqual(api.session?.user.confirmedEmail, email)
+    }
+
+    func testLostVerificationCannotAdoptAnotherIdentity() async throws {
+        let vault = MemorySessionVault()
+        let store = emailStore(vault: vault)
+        let api = try XCTUnwrap(store.api)
+        let email = "student@example.com"
+        var candidate = session("student")
+        candidate.user.email_confirmed_at = "today"
+        for address in ["other@example.com", email] {
+            candidate.user.email = address
+            vault.session = candidate
+            NativeHTTPStub.configure { stub in
+                if stub.request.url?.path == "/auth/v1/verify" { stub.fail(URLError(.networkConnectionLost)) }
+                else {
+                    XCTAssertEqual(address, email)
+                    stub.respond(["id": "another", "email": email, "email_confirmed_at": "today"])
+                }
+            }
+            do { try await api.verifyEmail(email, code: "123456", intent: .login); XCTFail("Unexpected login") }
+            catch { XCTAssertNotNil(APIError.connectionMessage(for: error)) }
+            XCTAssertNil(api.session)
+        }
+    }
+
+    func testInvitationSurvivesLostOTPAndPlainLoginForSameAddressOnly() async throws {
+        let vault = MemorySessionVault()
+        let store = emailStore(vault: vault)
+        let api = try XCTUnwrap(store.api)
+        let email = "student@example.com", token = String(repeating: "b", count: 64)
+        let intent = EmailIntent.student(token: token, name: "Анна Петрова")
+        let expiry = Date().addingTimeInterval(3600)
+        NativeHTTPStub.configure { stub in
+            if stub.request.url?.path == "/auth/v1/otp" { stub.respond([:]) }
+            else { stub.fail(URLError(.timedOut)) }
+        }
+        try await api.sendEmail(email, intent: intent, invitationExpiry: expiry)
+        do { try await api.verifyEmail(email, code: "123456", intent: intent); XCTFail("Lost response") }
+        catch {
+            XCTAssertEqual(EmailAuthError.message(for: error, verifying: true, intent: intent),
+                           "Связь прервалась. Проверь подключение и попробуй ещё раз. Если код уже использован, запроси новый.")
+        }
+        XCTAssertNil(vault.session)
+        XCTAssertEqual(vault.invitationDraft?.expiresAt, expiry)
+        NativeHTTPStub.configure { stub in
+            switch stub.request.url?.path {
+            case "/auth/v1/verify":
+                let address = stub.body["email"] as! String
+                stub.respond(["access_token": "ok", "refresh_token": "r", "user": [
+                    "id": address == email ? "student" : "other", "email": address, "email_confirmed_at": "today"]])
+            case "/rest/v1/profiles": stub.respond([])
+            default: XCTFail("No automatic acceptance"); stub.fail(URLError(.unsupportedURL))
+            }
+        }
+        for address in ["other@example.com", email] {
+            vault.session = nil
+            let reopened = emailStore(vault: vault)
+            await reopened.bootstrap()
+            XCTAssertNil(reopened.invitationToken)
+            try await reopened.api?.verifyEmail(address, code: "654321", intent: .login)
+            try await reopened.resumeVerifiedSession()
+            XCTAssertTrue(reopened.needsProfile)
+            XCTAssertEqual(reopened.invitationToken, address == email ? token : nil)
+            XCTAssertEqual(vault.session?.pendingStudentName, address == email ? "Анна Петрова" : nil)
+            if address == email {
+                XCTAssertEqual(vault.invitationDraft?.userID, "student")
+                reopened.closeInvitation()
+                XCTAssertNil(vault.invitationDraft)
+                XCTAssertNil(vault.session?.pendingInvitation)
+            }
+        }
+    }
+
+    func testExpiredInvitationAndReusedEmailNeverResume() throws {
+        let vault = MemorySessionVault()
+        let store = emailStore(vault: vault)
+        let api = try XCTUnwrap(store.api)
+        var account = session("student")
+        account.user.email = "student@example.com"
+        account.user.email_confirmed_at = "today"
+        try api.accept(account)
+        for expiry in [Date.distantFuture, Date.distantPast] {
+            vault.invitationDraft = InvitationDraft(backend: api.configuration.url, email: "student@example.com",
+                token: String(repeating: "x", count: 64), name: "Анна", expiresAt: expiry, userID: "different")
+            XCTAssertNil(try api.resumeInvitation())
+            XCTAssertNil(api.session?.pendingInvitation)
+        }
+        XCTAssertNil(vault.invitationDraft)
+    }
+
     func testEmailInvitationWaitsForExplicitAcceptanceAfterRestart() async throws {
         let vault = MemorySessionVault()
         let store = emailStore(vault: vault)
@@ -419,6 +540,7 @@ private final class NotesTestServer {
         }
         await reopened.acceptPendingInvitation()
         XCTAssertEqual(reopened.profile?.role, .student)
+        XCTAssertNil(vault.invitationDraft)
         XCTAssertNil(vault.session?.pendingStudentName)
         XCTAssertNil(vault.session?.pendingInvitation)
     }
@@ -1034,11 +1156,18 @@ private final class NotesTestServer {
     }
     func testKeychainRoundTripUsesAnIsolatedService() throws {
         let vault = SessionKeychain(service: "app.reppy.tests." + UUID().uuidString)
-        defer { try? vault.save(nil) }
+        defer { try? vault.save(nil); try? vault.saveInvitation(nil) }
+        XCTAssertNil(try vault.read())
+        let draft = InvitationDraft(backend: URL(string: "https://example.com")!, email: "student@example.com",
+                                    token: String(repeating: "a", count: 64), name: "Анна", expiresAt: .distantFuture)
+        try vault.saveInvitation(draft)
         XCTAssertNil(try vault.read())
         try vault.save(session("keychain-test"))
         XCTAssertEqual(try vault.read()?.user.id, "keychain-test")
         try vault.save(nil); XCTAssertNil(try vault.read())
+        XCTAssertEqual(try vault.readInvitation()?.token, draft.token)
+        try vault.saveInvitation(nil)
+        XCTAssertNil(try vault.readInvitation())
     }
     func testRealtimeBurstDoesNotCancelSnapshotOrLeaveExercisesEmpty() async throws {
         let (store, notes, account, transport) = try fixture(NotesTestServer())

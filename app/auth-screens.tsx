@@ -10,7 +10,8 @@ import { hasTelegramRedirectCallback, resetTelegramRedirect, telegramCodeOnly, t
 import { isAppleMobile, markTelegramCodeOpened, pendingTelegramCode, prepareTelegramCode, resetTelegramCode, signInWithTelegramCode, telegramCodeAvailable } from './telegram-code';
 import { ActionButton, Button, FormError, OneTimeCodeField, TextField } from './ui/controls';
 import { EmailAccess, type EmailCompletion } from './email-access';
-import { extractInvitationToken } from './invitation-link';
+import { extractInvitationToken, invitationUrl } from './invitation-link';
+import { rememberInvitation, pendingInvitation, forgetInvitation } from './pending-invitation';
 import { go } from './navigation';
 import { LoadingScreen } from './onboarding-screens';
 
@@ -356,6 +357,30 @@ export function AccountScreen({
   );
 }
 
+// A browser opened from Telegram may have a separate session. Transfer the
+// complete fragment, never the entered email, OTP or OAuth query parameters.
+function InvitationTransfer({ token }: { token: string }) {
+  const [result, setResult] = useState<'copied' | 'manual'>();
+  const url = invitationUrl(token);
+  const browser = isAppleMobile() ? 'Safari' : 'браузер';
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setResult('copied');
+    } catch { setResult('manual'); }
+  };
+  return <Box className="auth-form">
+    <Paragraph className="auth-description" role="status">{result === 'copied'
+      ? 'Ссылка скопирована. Вставь её в адресную строку браузера.'
+      : 'Переходишь из Telegram в ' + browser + '? Открой там полную ссылку от тренера.'}</Paragraph>
+    <ActionButton variant="secondary" icon={result === 'copied' ? 'check' : 'copy'} onClick={copy}>
+      {result === 'copied' ? 'Ссылка скопирована' : 'Скопировать приглашение'}
+    </ActionButton>
+    {result === 'manual' && <Box><TextField id="invitation-copy" label="Скопируй ссылку вручную" readOnly value={url}
+      onFocus={event => event.currentTarget.select()} onClick={event => event.currentTarget.select()} /></Box>}
+  </Box>;
+}
+
 export function SupabaseInvitationScreen({
   token,
   userId,
@@ -398,11 +423,31 @@ export function SupabaseInvitationScreen({
   const [busy, setBusy] = useState(() => hasTelegramRedirectCallback('accept-student-invitation'));
   const [error, setError] = useState(telegramRedirectError);
 
+  const closeInvitation = () => {
+    forgetInvitation(token);
+    if (draftKey) {
+      try { sessionStorage.removeItem(draftKey); } catch { /* Optional draft. */ }
+    }
+    onHome();
+  };
+  const previewInvitation = async () => {
+    try { return await onPreview(token); }
+    catch (reason) {
+      if (reason instanceof InvitationUnavailable) {
+        forgetInvitation(token);
+        setPreviewError(reason);
+      }
+      throw reason;
+    }
+  };
+
   useEffect(() => {
     let active = true;
     void onPreview(token)
       .then(async value => {
+        if (!active) return;
         if (newStudent) {
+          await rememberInvitation(token, value.expiresAt, email, userId);
           try {
             // Keep the name in this tab only. The invitation token and OTP are never part of the draft.
             const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
@@ -416,10 +461,11 @@ export function SupabaseInvitationScreen({
         if (active) setPreview(value);
       })
       .catch((reason: unknown) => {
+        if (active && reason instanceof InvitationUnavailable) forgetInvitation(token);
         if (active) setPreviewError(reason instanceof Error ? reason : new Error('Проверь подключение и попробуй ещё раз.'));
       });
     return () => { active = false; };
-  }, [onPreview, token, newStudent, userId, attempt]);
+  }, [onPreview, token, newStudent, userId, email, attempt]);
 
   useEffect(() => {
     if (!draftKey || !newStudent) return;
@@ -440,17 +486,17 @@ export function SupabaseInvitationScreen({
     if (!preview) return;
     const remaining = new Date(preview.expiresAt).getTime() - Date.now();
     const timer = window.setTimeout(
-      () => setExpired(true),
+      () => { forgetInvitation(token); setExpired(true); },
       Math.min(Math.max(remaining + 50, 0), 2_147_483_647),
     );
     return () => window.clearTimeout(timer);
-  }, [preview]);
+  }, [preview, token]);
 
   const acceptWithTelegram = async () => {
     setBusy(true);
     setError('');
     try {
-      await onPreview(token);
+      await previewInvitation();
       resetTelegramCode();
       resetTelegramRedirect();
       await onTelegramAccept(token);
@@ -466,20 +512,25 @@ export function SupabaseInvitationScreen({
     setBusy(true);
     setError('');
     try {
-      if (switchAccount) await onSignOut();
+      if (switchAccount) { await onSignOut(); forgetInvitation(token); }
       else await onAccept(token, newStudent ? displayName : undefined);
       if (draftKey) {
         try { sessionStorage.removeItem(draftKey); } catch { /* Storage is optional. */ }
       }
     } catch (reason) {
-      setError(readableAuthError(reason));
+      if (reason instanceof InvitationUnavailable) {
+        forgetInvitation(token);
+        setPreviewError(reason);
+      } else setError(readableAuthError(reason));
     } finally {
       setBusy(false);
     }
   };
 
+  const transfer = !userId && (isAppleMobile() || window.matchMedia('(pointer: coarse)').matches)
+    && extractInvitationToken(token) === token ? <InvitationTransfer token={token} /> : null;
   if (previewError instanceof InvitationUnavailable) {
-    return <Page className="invitation-screen"><EmptyState icon="close" title="Ссылка не работает" text={previewError.message} action="На главную" onAction={onHome} /></Page>;
+    return <Page className="invitation-screen"><EmptyState icon="close" title="Ссылка не работает" text={previewError.message} action="На главную" onAction={closeInvitation} /></Page>;
   }
   if (previewError || (attempt > 0 && !preview)) {
     return <Page className="auth-screen">
@@ -492,13 +543,14 @@ export function SupabaseInvitationScreen({
             setPreviewError(null);
             setAttempt(value => value + 1);
           }}>{previewError ? 'Проверить ещё раз' : 'Проверяем приглашение…'}</ActionButton>
-          <ActionButton variant="secondary" onClick={onHome}>На главную</ActionButton>
+          <ActionButton variant="secondary" onClick={closeInvitation}>На главную</ActionButton>
         </Box>
+        {transfer}
       </Section>
     </Page>;
   }
   if (expired) {
-    return <Page className="invitation-screen"><EmptyState icon="close" title="Ссылка устарела" text="Срок действия приглашения истёк. Попроси тренера создать новую ссылку." action="На главную" onAction={onHome} /></Page>;
+    return <Page className="invitation-screen"><EmptyState icon="close" title="Ссылка устарела" text="Срок действия приглашения истёк. Попроси тренера создать новую ссылку." action="На главную" onAction={closeInvitation} /></Page>;
   }
   if (!preview) {
     return <LoadingScreen message="Проверяем приглашение…" />;
@@ -514,7 +566,7 @@ export function SupabaseInvitationScreen({
   return (
     <Page className="auth-screen">
       <Section className="auth-card">
-        {!showCode && <AuthBrand onHome={onHome} />}
+        {!showCode && <AuthBrand onHome={closeInvitation} />}
         {(userId || (other && !showCode)) && invitationHeader}
         {userId ? (
           <Box className="auth-form">
@@ -527,38 +579,54 @@ export function SupabaseInvitationScreen({
             <ActionButton icon="check" disabled={busy || profile?.role === 'trainer' || (newStudent && Array.from(displayName.trim()).length < 2)}
               onClick={() => void accept()}>Принять приглашение</ActionButton>
             <ActionButton variant="secondary" disabled={busy} onClick={() => void accept(true)}>Войти в другой аккаунт</ActionButton>
-            <ActionButton variant="secondary" disabled={busy} onClick={onHome}>Закрыть приглашение</ActionButton>
+            <ActionButton variant="secondary" disabled={busy} onClick={closeInvitation}>Закрыть приглашение</ActionButton>
           </Box>
         ) : showCode ? <>
           <PageTitle>Вход по коду</PageTitle>
           <TelegramCodeForm onCancel={() => setShowCode(false)} />
         </> : other ? (
-          <PhoneAccess disabled={busy} beforeSend={() => onPreview(token)}>
+          <PhoneAccess disabled={busy} beforeSend={previewInvitation}>
             {error && <FormError>{error}</FormError>}
             {botOnly ? <ActionButton disabled={busy} onClick={() => setShowCode(true)}>Войти по коду из Telegram</ActionButton> :
               <ActionButton icon="arrow-right" disabled={busy} onClick={() => void acceptWithTelegram()}>{busy ? 'Открываем Telegram…' : 'Принять через Telegram'}</ActionButton>}
             <ActionButton variant="secondary" disabled={busy} onClick={() => setOther(false)}>Войти по почте</ActionButton>
           </PhoneAccess>
         ) : (
-          <EmailAccess key={String(login)} header={invitationHeader} beforeSend={() => onPreview(token)}
+          <EmailAccess key={String(login)} header={invitationHeader} beforeSend={async address => {
+            const value = await previewInvitation();
+            await rememberInvitation(token, value.expiresAt, address);
+          }}
             initialName={login ? undefined : preview.studentName} onVerified={onVerified}>
             <ActionButton variant="secondary" onClick={() => setLogin(!login)}>{login ? 'Я новый ученик' : 'Уже есть аккаунт? Войти'}</ActionButton>
             {directCode && <Paragraph className="auth-description">Код от бота подходит тем, кто уже подключил Telegram к REPPY.</Paragraph>}
             <ActionButton variant="secondary" onClick={() => directCode ? setShowCode(true) : setOther(true)}>
               {directCode ? 'Войти по коду из Telegram' : 'Telegram и другие способы'}
             </ActionButton>
-            <ActionButton variant="secondary" onClick={() => go('/auth/sign-in', true)}>Закрыть приглашение</ActionButton>
+            <ActionButton variant="secondary" onClick={() => { forgetInvitation(token); go('/auth/sign-in', true); }}>Закрыть приглашение</ActionButton>
           </EmailAccess>
         )}
+        {transfer}
       </Section>
     </Page>
   );
 }
 
-export function MissingProfileScreen({ onSignOut, onRegister, email, trainerName }: { email?: string; trainerName?: string; onSignOut: () => Promise<void>; onRegister?: (name: string) => Promise<void> }) {
+export function MissingProfileScreen({ onSignOut, onRegister, email, userId, trainerName }: { userId?: string; email?: string; trainerName?: string; onSignOut: () => Promise<void>; onRegister?: (name: string) => Promise<void> }) {
   const [name, setName] = useState(trainerName ?? '');
   const [busy, setBusy] = useState(Boolean(trainerName));
   const [error, setError] = useState('');
+  const [checking, setChecking] = useState(Boolean(email && userId && !trainerName));
+  const [openLink, setOpenLink] = useState(false);
+  useEffect(() => {
+    if (!checking || !email || !userId || trainerName) return;
+    let active = true;
+    void pendingInvitation(userId, email).then(token => {
+      if (!active) return;
+      if (token) go('/invite/' + token, true);
+      else setChecking(false);
+    });
+    return () => { active = false; };
+  }, [checking, email, userId, trainerName]);
   const attempted = useRef(false);
   useEffect(() => {
     if (!onRegister || !trainerName || attempted.current) return;
@@ -592,6 +660,12 @@ export function MissingProfileScreen({ onSignOut, onRegister, email, trainerName
       setBusy(false);
     }
   };
+  if (checking && !trainerName) return <LoadingScreen message="Проверяем приглашение…" />;
+  if (openLink) return <Page className="auth-screen"><Section className="auth-card">
+    <AuthBrand />
+    <PageTitle>Приглашение</PageTitle>
+    <OpenInvitation onCancel={() => setOpenLink(false)} />
+  </Section></Page>;
   if (trainerName && busy) return <LoadingScreen message="Создаём кабинет…" />;
   return (
     <Page className="auth-screen">
@@ -602,6 +676,7 @@ export function MissingProfileScreen({ onSignOut, onRegister, email, trainerName
           <Form className="auth-form" onSubmit={create}>
             {email ? <Paragraph className="auth-description">Для {email} пока нет профиля. Ученику нужно открыть приглашение от тренера. Если кабинет уже есть, войди прежним способом и привяжи почту в профиле.</Paragraph> :
             <Paragraph className="auth-description">К этому номеру пока не привязан профиль. Если ты ученик, открой приглашение тренера. Если у тебя уже есть кабинет, выйди и привяжи номер в профиле через Telegram.</Paragraph>}
+            {email && <ActionButton variant="secondary" disabled={busy} onClick={() => setOpenLink(true)}>Вставить приглашение</ActionButton>}
             <Box><TextField id="trainer-name" label={email ? 'Имя и фамилия' : 'Имя тренера'} required minLength={2} maxLength={120} autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} /></Box>
             <ActionButton type="submit" disabled={busy || name.trim().length < 2}>Создать кабинет тренера</ActionButton>
           </Form>

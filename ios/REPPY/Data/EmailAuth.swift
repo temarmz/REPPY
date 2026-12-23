@@ -52,7 +52,7 @@ struct EmailCodeDelivery {
     }
 }
 
-enum EmailAuthError: LocalizedError {
+enum EmailAuthError: LocalizedError, Equatable {
     case rateLimited(seconds: Int), unavailable, service, identity, invalidCode
     var errorDescription: String? {
         switch self {
@@ -72,7 +72,16 @@ enum EmailAuthError: LocalizedError {
     }
 
     static func message(for error: Error, verifying: Bool, intent: EmailIntent) -> String {
-        if let message = APIError.connectionMessage(for: error) { return message }
+        if let message = APIError.connectionMessage(for: error) {
+            let code = URLError.Code(rawValue: (error as NSError).code)
+            if verifying && intent != .link && code != .cannotFindHost && code != .dnsLookupFailed {
+                return message + " Если код уже использован, запроси новый."
+            }
+            return message
+        }
+        if case APIError.message("Invitation is not available: expired") = error {
+            return InvitationFailure.classify(error).message
+        }
         if error is EmailAuthError || error as? APIError == .signedOut { return error.localizedDescription }
         if verifying { return "Не удалось проверить код. Попробуй ещё раз." }
         if !intent.canCreate && intent != .link {
@@ -105,17 +114,34 @@ struct InvitationFailure {
 }
 
 extension SupabaseAPI {
-    func sendEmail(_ email: String, intent: EmailIntent) async throws {
+    func sendEmail(_ email: String, intent: EmailIntent, invitationExpiry: Date? = nil) async throws {
         guard EmailOTP.address(email) == email, intent != .link else { throw APIError.invalidResponse }
+        if case let .student(token, name) = intent {
+            let expiry = invitationExpiry ?? Date.now.addingTimeInterval(48 * 3600)
+            guard expiry > .now, InvitationToken.parse(token) == token else {
+                throw APIError.message("Invitation is not available: expired")
+            }
+            // Persist before the request. Delivery can succeed even when we lose the response.
+            try vault.saveInvitation(InvitationDraft(backend: configuration.url, email: email,
+                                                     token: token, name: name, expiresAt: expiry))
+        }
         _ = try await request("auth/v1/otp", method: "POST",
                               body: ["email": email, "create_user": intent.canCreate], authenticated: false)
     }
 
     func verifyEmail(_ email: String, code: String, intent: EmailIntent) async throws {
         guard EmailOTP.address(email) == email, EmailOTP.validCode(code), intent != .link else { throw APIError.invalidResponse }
-        let bytes = try await request("auth/v1/verify", method: "POST",
-                                      body: ["email": email, "token": code, "type": "email"], authenticated: false)
-        var next = try JSONDecoder().decode(AuthSession.self, from: bytes)
+        var next: AuthSession
+        do {
+            let bytes = try await request("auth/v1/verify", method: "POST",
+                                          body: ["email": email, "token": code, "type": "email"], authenticated: false)
+            next = try JSONDecoder().decode(AuthSession.self, from: bytes)
+        } catch {
+            // Never resend an OTP automatically. A server-side login alone is not a credential.
+            guard APIError.connectionMessage(for: error) != nil || error as? EmailAuthError == .service,
+                  let recovered = try? await verifiedSession(for: email) else { throw error }
+            next = recovered
+        }
         guard next.user.confirmedEmail == email else { throw EmailAuthError.identity }
         // Only local, explicit actions may request profile creation.
         next.pendingTrainerName = nil
@@ -124,12 +150,55 @@ extension SupabaseAPI {
         switch intent {
         case let .trainer(name): next.pendingTrainerName = name
         case let .student(token, name):
+            if var draft = try vault.readInvitation(), draft.backend == configuration.url,
+               draft.email == email, draft.token == token, draft.userID == nil {
+                draft.userID = next.user.id
+                try vault.saveInvitation(draft)
+            }
             next.pendingInvitation = token
             next.pendingStudentName = name
         case .login: break
         case .link: throw APIError.invalidResponse
         }
         try accept(next)
+    }
+
+    private func verifiedSession(for email: String) async throws -> AuthSession? {
+        guard var candidate = try vault.read(), candidate.user.confirmedEmail == email,
+              !candidate.needsRefresh(), session == nil || session?.user.id == candidate.user.id else { return nil }
+        let bytes = try await request("auth/v1/user", authenticated: false, verificationBearer: candidate.access_token)
+        let user = try JSONDecoder().decode(AuthSession.User.self, from: bytes)
+        guard user.id == candidate.user.id, user.confirmedEmail == email,
+              try vault.read()?.access_token == candidate.access_token else { return nil }
+        candidate.user = user
+        return candidate
+    }
+
+    // Only resume a draft after authentication. A new explicit link always wins.
+    func resumeInvitation() throws -> String? {
+        guard var current = session, let email = current.user.confirmedEmail,
+              var draft = try vault.readInvitation(), draft.backend == configuration.url else { return nil }
+        guard draft.expiresAt > .now else {
+            try forgetInvitation(draft.token)
+            return nil
+        }
+        guard draft.email == email, draft.userID == nil || draft.userID == current.user.id,
+              current.pendingInvitation == nil || current.pendingInvitation == draft.token else { return nil }
+        if draft.userID == nil {
+            draft.userID = current.user.id
+            try vault.saveInvitation(draft)
+        }
+        if current.pendingInvitation == nil {
+            current.pendingInvitation = draft.token
+            current.pendingStudentName = draft.name
+            try accept(current)
+        }
+        return draft.token
+    }
+
+    func forgetInvitation(_ token: String) throws {
+        if try vault.readInvitation()?.token == token { try vault.saveInvitation(nil) }
+        if session?.pendingInvitation == token { try rememberInvitation(nil) }
     }
 
     func linkEmail(_ email: String, code: String? = nil) async throws -> Bool {

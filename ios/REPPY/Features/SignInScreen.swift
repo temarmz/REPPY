@@ -89,7 +89,11 @@ struct SignInScreen: View {
             name = ""
             await loadPreview()
         }
-        .onChange(of: store.verifiedSession) { enteringCode = false }
+        .onChange(of: store.verifiedSession) {
+            enteringCode = false
+            // Switching accounts keeps the explicit link, never the previous user's draft name.
+            if store.api?.session == nil { name = preview?.studentName ?? "" }
+        }
     }
 
     @ViewBuilder private var emailEntry: some View {
@@ -101,7 +105,7 @@ struct SignInScreen: View {
         if !enteringCode && (registering || (invited && !existing)) {
             ReppyField(title: "Имя и фамилия", text: $name, characterLimit: 120).textContentType(.name)
         }
-        EmailAuthForm(intent: intent, enteringCode: $enteringCode).id(store.invitation)
+        EmailAuthForm(intent: intent, invitationExpiry: preview.flatMap { ReppyDate.parse($0.expiresAt) }, enteringCode: $enteringCode).id(store.invitation)
         if !enteringCode {
             if registering {
                 ReppyButton(title: "Вернуться ко входу") { registering = false }
@@ -213,7 +217,11 @@ struct SignInScreen: View {
             name = api.session?.pendingStudentName ?? next.studentName
         } catch {
             guard !Task.isCancelled, store.invitationToken == token else { return }
-            invitationError = InvitationFailure.classify(error)
+            let failure = InvitationFailure.classify(error)
+            invitationError = failure
+            if !failure.canRetry {
+                do { try api.forgetInvitation(token) } catch { store.present(error) }
+            }
         }
     }
 
